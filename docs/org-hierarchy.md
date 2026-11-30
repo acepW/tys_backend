@@ -10,6 +10,7 @@ Tracking perubahan master department, division, dan position agar saling terikat
 | 2     | Validasi kombinasi department/division/position saat create/update user, employee, dan recruitment request (data lama tidak ikut error) | Selesai |
 | 3     | Script laporan user/employee/recruitment request yang kombinasinya tidak cocok, dengan saran perbaikan             | Selesai |
 | 4     | Update dokumen frontend terkait: [org-hierarchy-frontend.md](org-hierarchy-frontend.md) (baru), recruitment-frontend, recruitment-requirement, ZKTECO_ATTENDANCE, approval-flow-frontend | Selesai |
+| 5     | User dengan posisi global (Direktur, Vice Director, dll.) boleh tanpa department/divisi | Kode selesai 2026-11-30; **script sync belum dijalankan di DB1/DB2** |
 
 ## Keputusan yang disepakati
 
@@ -120,7 +121,7 @@ Berlaku di:
 
 | Endpoint | Kapan dicek |
 | --- | --- |
-| `POST /api/users`, `PUT /api/users/:id` | Create: selalu (ketiganya memang wajib). Update: hanya kalau salah satu dari `id_department`, `id_division`, `id_position` **berubah** |
+| `POST /api/users`, `PUT /api/users/:id` | Create: selalu (posisi wajib; department dan divisi wajib kecuali posisi global, sejak tahap 5). Update: hanya kalau salah satu dari `id_department`, `id_division`, `id_position` **berubah** |
 | Create/update employee | Create: selalu (ketiganya boleh kosong). Update: hanya kalau salah satunya berubah |
 | Create/update recruitment request | Create: selalu. Update: hanya kalau salah satunya berubah (di tahap approval field ini memang tidak bisa diubah). Candidate menyalin dari request, jadi tidak dicek ulang. Offering/contract hanya punya `id_department` |
 
@@ -172,3 +173,64 @@ User dan employee dirapikan lewat form edit (validasi tahap 2 memastikan kombina
 | [approval-flow-frontend.md](approval-flow-frontend.md) | Catatan: list position membawa department/divisi untuk pemilih approver |
 
 Ikut diperbaiki di tahap ini: create divisi tanpa `division_code` sekarang ditolak 400 (`Division code is required`), sebelumnya error 500 dari database.
+
+## Tahap 5: User posisi global tanpa department/divisi
+
+Status: rencana dicatat dan disetujui 2026-11-30 (kedua pertanyaan terbuka memakai default), kode selesai di hari yang sama. **Sebelum deploy: jalankan `npm run db:sync-org-hierarchy`** (langkah 5 di script mengubah `users.id_division` jadi nullable di DB1 dan DB2; langkah lain tidak mengubah apa pun kalau sudah pernah dijalankan). Tanpa script ini, create user Direktur tanpa divisi gagal di database.
+
+### Latar belakang
+
+Direktur dan Vice Director (posisi baru, sedang ditambahkan lewat master position) tidak berada di department atau divisi mana pun.
+
+- **Employee sudah bisa**: department, divisi, dan posisi employee boleh kosong, dan posisi global cocok tanpa department/divisi.
+- **User belum bisa**:
+  1. `POST /api/users` mewajibkan `id_department`, `id_division`, dan `id_position` ([user.controller.js](../src/controllers/user.controller.js), `create`).
+  2. Kolom `users.id_division` di DB1 dan DB2 `NOT NULL` (`users.id_department` dan `users.id_position` sudah nullable).
+
+Akibatnya user Direktur sekarang terpaksa diberi divisi asal-asalan (user #8 Direktur di laporan tahap 3: dept 1 + divisi 1 Sales & Marketing).
+
+Celah yang ditemukan saat analisis: `PUT /api/users/:id` menerima `id_department: null` dan `id_position: null` untuk posisi apa pun, sedangkan `id_division: null` gagal di validasi Sequelize (error 500, bukan 400).
+
+### Keputusan
+
+| Topik | Keputusan |
+| --- | --- |
+| Siapa yang boleh kosong | **Semua posisi global** (posisi dengan `id_department` dan `id_division` null): saat ini Direktur, Developer, Staff, Internal Manager, plus Vice Director kalau dibuat global. Tidak ada kolom/flag baru di position |
+| Risiko yang diterima | User Staff/Developer juga bisa dibuat tanpa department. Dokumen yang mereka buat ikut kena risiko di bawah |
+| Dokumen dari user tanpa department | **Belum ditangani, dicatat sebagai risiko terbuka** (lihat di bawah). Asumsi: Direktur/Vice Director tidak membuat payment request, vendor, atau purchase request sendiri |
+| Vice Director | Tidak dibuat lewat script; sedang ditambahkan lewat master position. Supaya ikut aturan ini, buat sebagai **posisi global** (tanpa department/divisi) |
+
+### Perubahan
+
+Kode: `assertUserPlacement` di `src/services/orgHierarchy.js`, dipakai `create`/`update` di `src/controllers/user.controller.js`. Test di `tests/orgHierarchy.test.js` (bagian "Tahap 5").
+
+1. **Script sync** (DB1 dan DB2, aman dijalankan ulang): langkah baru di `scripts/sync-org-hierarchy.js` mengubah `users.id_division` jadi nullable (foreign key tetap). Model `users.id_division` diubah ke `allowNull: true`. Script dijalankan **sebelum** deploy kode.
+2. **`POST /api/users`**:
+   - `id_position` tetap wajib.
+   - Posisi global: `id_department` dan `id_division` opsional.
+   - Posisi divisi / level department: `id_department` dan `id_division` tetap wajib seperti sekarang.
+   - Aturan kombinasi tahap 2 tetap berlaku (divisi tanpa department ditolak, divisi harus milik department).
+3. **`PUT /api/users/:id`**: aturan yang sama dicek pada kombinasi hasil akhir (nilai baru di atas nilai tersimpan) saat salah satu dari ketiganya berubah. Mengosongkan department/divisi untuk posisi non-global, atau mengosongkan posisi, ditolak **400** (menutup celah di atas). Id yang dikirim disimpan sebagai angka; nilai kosong (`""` atau `null`) disimpan sebagai null. Data lama yang tidak mengubah ketiganya tetap bisa diedit field lainnya.
+   - Pesan error: `Position is required`, `Department is required`, `Division is required` (400), `Position not found` (404), ditambah pesan kombinasi dari tahap 2.
+4. **Dokumen frontend** ([org-hierarchy-frontend.md](org-hierarchy-frontend.md)): di form user, department dan divisi boleh kosong kalau posisi yang dipilih global (`department` dan `division` di response position bernilai null). Karena dropdown berantai mulai dari department, form perlu bisa memilih posisi global tanpa memilih department dulu (`GET /api/positions` tanpa filter).
+5. **Test**: create/update user posisi global tanpa department/divisi berhasil; posisi non-global tanpa department/divisi ditolak 400; mengosongkan posisi ditolak 400.
+
+Employee dan recruitment request tidak berubah.
+
+### Dampak ke modul lain
+
+| Modul | Dampak user tanpa department/divisi |
+| --- | --- |
+| Approval sebagai **approver** | Aman kalau flow tahap Direktur/Vice Director memakai scope `all`. Kalau di-set `department`/`division`, user tanpa department/divisi tidak melihat tugas itu (`scopeWhere` mengembalikan null). **Admin perlu memastikan scope flow Direktur = `all`** |
+| Payment request, vendor, vendor revision, pembatalan invoice | `id_department_request` dokumen kosong (diambil dari user) |
+| Purchase request | `id_department`/`id_division` kosong kalau tidak dikirim (default dari user) |
+| Recruitment | User tanpa divisi tidak dikenali sebagai user HR (`isHrUser` membaca divisi user). Sesuai untuk Direktur |
+
+### Risiko terbuka
+
+- Dokumen yang dibuat user tanpa department (payment request, vendor, vendor revision) tidak cocok dengan approver tahap yang di-scope `department` (mis. Dept Manager di payment request), sehingga tidak muncul di My Tasks siapa pun dan `is_can_approve_reject` false. Saat `APPROVAL_ENFORCE=true`, approve-nya juga ditolak 403. Pilihan kalau nanti terjadi: lewati tahap yang di-scope department, atau tolak pembuatan dokumen untuk user tanpa department.
+
+### Pertanyaan (terjawab 2026-11-30: pakai default)
+
+1. Posisi level department (mis. HRGA Supervisor): user tetap wajib memilih divisi, tidak berubah dari sebelumnya.
+2. Posisi global dengan department terisi tapi divisi kosong: boleh (department dan divisi sama-sama opsional untuk posisi global; divisi tetap butuh department).

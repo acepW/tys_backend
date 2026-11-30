@@ -10,9 +10,10 @@ module.exports = (sequelize) => {
         autoIncrement: true,
         comment: "Primary key for Users",
       },
+      // Empty for a user with a global position (Direktur, ...), like id_department.
       id_division: {
         type: DataTypes.INTEGER,
-        allowNull: false,
+        allowNull: true,
         references: {
           model: "divisions",
           key: "id",

@@ -73,6 +73,9 @@ Since 2026-11-24 the division must belong to the department sent with it (and a
 position, if any, must fit both); otherwise the request fails with 400. See
 [org-hierarchy-frontend.md](org-hierarchy-frontend.md).
 
+All employee endpoints and fields (list, create, update, soft delete) are
+documented in [employee-frontend.md](employee-frontend.md).
+
 If a device transaction arrived before its employee was registered, link and
 process those unmatched transactions afterward:
 

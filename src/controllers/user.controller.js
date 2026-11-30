@@ -228,11 +228,12 @@ class UserController {
       if (!name) return errorResponse(res, "Name is required", 400);
       if (!password) return errorResponse(res, "Password is required", 400);
       if (!role) return errorResponse(res, "Role is required", 400);
-      if (!id_division) return errorResponse(res, "Division is required", 400);
-      if (!id_department)
-        return errorResponse(res, "Department is required", 400);
-      if (!id_position) return errorResponse(res, "Position is required", 400);
-      await org.assertPlacement({ id_department, id_division, id_position });
+      // Department and division may be empty for a global position (Direktur, ...).
+      const placement = await org.assertUserPlacement({
+        id_department,
+        id_division,
+        id_position,
+      });
 
       // Password minimum length
       if (password.length < 6) {
@@ -254,9 +255,7 @@ class UserController {
       }
 
       const data = {
-        id_division,
-        id_department,
-        id_position,
+        ...placement,
         email,
         name,
         password,
@@ -299,16 +298,18 @@ class UserController {
 
       const data = {};
 
-      // Department, division and position must fit together once one of them changes.
+      // Department, division and position must fit together once one of them changes;
+      // clearing the position, or the department/division of a non-global position, is
+      // rejected.
       if (org.changesPlacement(req.body, existing))
-        await org.assertPlacement(org.mergePlacement(req.body, existing), existing);
+        await org.assertUserPlacement(org.mergePlacement(req.body, existing), existing);
 
-      if (id_division !== undefined) data.id_division = id_division;
+      // Sent ids are stored as numbers, an empty value as null.
+      for (const [field, value] of Object.entries({ id_division, id_department, id_position }))
+        if (value !== undefined) data[field] = org.toId(value, field, { optional: true });
       if (name !== undefined) data.name = name;
       if (role !== undefined) data.role = role;
       if (is_active !== undefined) data.is_active = is_active;
-      if (id_department !== undefined) data.id_department = id_department;
-      if (id_position !== undefined) data.id_position = id_position;
 
       if (email !== undefined) {
         const emailExists = await userService.checkEmailExists(

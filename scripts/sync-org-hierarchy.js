@@ -8,6 +8,8 @@
 //   3. Trims spaces and tabs around department, division and position names.
 //   4. Makes divisions.id_department NOT NULL once every division has one, and adds
 //      the indexes.
+//   5. Makes users.id_division nullable (2026-11-30, tahap 5): users with a global
+//      position (Direktur, ...) need no department or division.
 const { models, db1, db2 } = require("../src/models");
 const { cleanName } = require("../src/services/orgHierarchy");
 
@@ -152,6 +154,18 @@ async function finalize(name, db) {
   }
 }
 
+async function relaxUserDivision(name, db) {
+  const queryInterface = db.User.sequelize.getQueryInterface();
+  const columns = await queryInterface.describeTable("users");
+  if (columns.id_division.allowNull) return;
+  const attribute = db.User.rawAttributes.id_division;
+  // MODIFY keeps the existing foreign key; only the nullability changes.
+  await queryInterface.changeColumn("users", "id_division", {
+    type: attribute.type, allowNull: true, comment: attribute.comment,
+  });
+  console.log(`[${name}] ~ users.id_division nullable`);
+}
+
 const run = async () => {
   try {
     for (const [name, db] of databases) {
@@ -164,6 +178,7 @@ const run = async () => {
       await backfill(name, db);
       await trimNames(name, db);
       await finalize(name, db);
+      await relaxUserDivision(name, db);
     }
     console.log("Org hierarchy synchronized successfully");
   } finally {

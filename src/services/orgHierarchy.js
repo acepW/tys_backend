@@ -134,6 +134,27 @@ const assertPlacement = async (next, previous = null) => {
 };
 
 /**
+ * A user's placement (2026-11-30, tahap 5): the position is required, and so are the
+ * department and division unless the position is global (no department or division,
+ * e.g. Direktur, Vice Director). Then assertPlacement's rules apply. Returns the three
+ * ids as numbers or null. previous is the stored row on update, null on create.
+ */
+const assertUserPlacement = async (next, previous = null) => {
+  const ids = Object.fromEntries(
+    PLACEMENT.map(([field]) => [field, toId(next[field], field, { optional: true })]),
+  );
+  if (!ids.id_position) fail("Position is required");
+  const position = await findRow("Position", ids.id_position);
+  if (!position) fail("Position not found", 404);
+  if (position.id_department || position.id_division) {
+    if (!ids.id_department) fail("Department is required");
+    if (!ids.id_division) fail("Division is required");
+  }
+  await assertPlacement(ids, previous);
+  return ids;
+};
+
+/**
  * Why a department/division/position combination does not fit, as messages
  * (empty when it fits). ids: the three ids (numbers or null); rows: the division
  * and position rows by field (id_division, id_position), when they exist.
@@ -229,6 +250,7 @@ module.exports = {
   changesPlacement,
   mergePlacement,
   assertPlacement,
+  assertUserPlacement,
   placementProblems,
   suggestPlacement,
   assertDepartmentCanDeactivate,

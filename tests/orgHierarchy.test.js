@@ -245,6 +245,106 @@ test("a suggested placement follows the position first, then the division", () =
     { id_division: division(1, 3), id_position: position(9, 2, 5) }).length, 3);
 });
 
+// Tahap 5: a user with a global position needs no department or division.
+const userMasters = () => {
+  const masters = placementMasters();
+  masters.positions.push({ id: 3, position_name: "Direktur", id_department: null, id_division: null, is_active: true });
+  return masters;
+};
+
+test("a user with a global position may leave the department and division empty", async (t) => {
+  mockOrg(t, userMasters());
+  assert.deepEqual(await org.assertUserPlacement({ id_position: "3" }),
+    { id_department: null, id_division: null, id_position: 3 });
+  assert.deepEqual(await org.assertUserPlacement({ id_department: "", id_division: null, id_position: 3 }),
+    { id_department: null, id_division: null, id_position: 3 });
+  // Default 2: a department without a division is fine too.
+  assert.deepEqual(await org.assertUserPlacement({ id_department: 1, id_position: 3 }),
+    { id_department: 1, id_division: null, id_position: 3 });
+  // A division still needs its department.
+  await assert.rejects(org.assertUserPlacement({ id_division: 2, id_position: 3 }),
+    (error) => error.statusCode === 400 && /does not belong to department \(none\)/.test(error.message));
+});
+
+test("a user needs a position, and a department and division unless it is global", async (t) => {
+  mockOrg(t, userMasters());
+  const rejects = (placement, pattern, statusCode = 400) =>
+    assert.rejects(org.assertUserPlacement(placement),
+      (error) => error.statusCode === statusCode && pattern.test(error.message));
+  await rejects({ id_department: 1, id_division: 2 }, /Position is required/);
+  await rejects({ id_department: 1, id_division: 2, id_position: "" }, /Position is required/);
+  await rejects({ id_position: 99 }, /Position not found/, 404);
+  await rejects({ id_division: 2, id_position: 11 }, /Department is required/);
+  await rejects({ id_department: 1, id_position: 11 }, /Division is required/);
+  // Default 1: a department-level position still needs a division.
+  await rejects({ id_department: 1, id_position: 10 }, /Division is required/);
+  await org.assertUserPlacement({ id_department: 1, id_division: 2, id_position: 10 });
+  await org.assertUserPlacement({ id_department: 1, id_division: 2, id_position: 11 });
+});
+
+// POST/PUT /api/users with the user service stubbed.
+function mockUsers(t, stored = null) {
+  const userService = require("../src/services/user.service");
+  const calls = [];
+  const originals = {};
+  const stubs = {
+    checkEmailExists: async () => false,
+    findById: async () => (stored ? { ...stored } : null),
+    createUser: async (data) => { calls.push(["create", data]); return { id: 50, ...data }; },
+    updateUser: async (id, data) => { calls.push(["update", data]); return { id, ...data }; },
+  };
+  for (const [key, value] of Object.entries(stubs)) {
+    originals[key] = userService[key];
+    userService[key] = value;
+  }
+  t.after(() => Object.assign(userService, originals));
+  return calls;
+}
+
+const callController = async (method, req) => {
+  const userController = require("../src/controllers/user.controller");
+  const res = {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  await userController[method]({ params: {}, query: {}, ...req }, res);
+  return res;
+};
+
+test("POST /users creates a Direktur without department and division", async (t) => {
+  mockOrg(t, userMasters());
+  const calls = mockUsers(t);
+  const body = { email: "dir@example.com", name: "Dir", password: "secret1", role: "user" };
+  const res = await callController("create", { body: { ...body, id_position: 3, id_department: "" } });
+  assert.equal(res.statusCode, 201);
+  assert.deepEqual(calls.map(([, data]) => [data.id_department, data.id_division, data.id_position]), [[null, null, 3]]);
+
+  const staff = await callController("create", { body: { ...body, id_position: 11 } });
+  assert.equal(staff.statusCode, 400);
+  assert.match(staff.body.message, /Department is required/);
+  assert.equal(calls.length, 1);
+});
+
+test("PUT /users rejects clearing the department of a non-global position", async (t) => {
+  mockOrg(t, userMasters());
+  const calls = mockUsers(t, { id: 7, id_department: 1, id_division: 2, id_position: 11, is_active: true });
+  const cleared = await callController("update", { params: { id: 7 }, body: { id_department: null } });
+  assert.equal(cleared.statusCode, 400);
+  assert.match(cleared.body.message, /Department is required/);
+  const noPosition = await callController("update", { params: { id: 7 }, body: { id_position: "" } });
+  assert.equal(noPosition.statusCode, 400);
+  assert.match(noPosition.body.message, /Position is required/);
+  assert.equal(calls.length, 0);
+
+  // Moving the user to Direktur and clearing both is allowed; ids are stored as numbers.
+  const director = await callController("update", {
+    params: { id: 7 }, body: { id_position: "3", id_department: "", id_division: null },
+  });
+  assert.equal(director.statusCode, 200);
+  assert.deepEqual(calls[0][1], { id_division: null, id_department: null, id_position: 3 });
+});
+
 test("a division needs a code", async (t) => {
   mockOrg(t, { departments, divisions });
   await assert.rejects(divisionService.createDivision({ division_name: "Payroll", division_code: " ", id_department: 1 }),

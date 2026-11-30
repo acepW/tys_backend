@@ -7,14 +7,15 @@ class LevelService extends DualDatabaseService {
   }
 
   /**
-   * Check if level name already exists
+   * Check if an active level with this name already exists.
+   * Inactive (soft-deleted) levels are ignored so the name can be reused.
    * @param {String} levelName
    * @param {Number|null} excludeId
    * @param {Boolean} isDoubleDatabase
    * @returns {Boolean}
    */
   async checkLevelExists(levelName, excludeId = null, isDoubleDatabase = true) {
-    const where = { level_name: levelName };
+    const where = { level_name: levelName, is_active: true };
     if (excludeId) where.id = { [Op.ne]: excludeId };
     const existing = await this.findOne({ where }, isDoubleDatabase);
     return existing !== null;

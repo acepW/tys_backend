@@ -538,7 +538,7 @@ Master baru untuk field Level, polanya sama seperti master department/division:
 | Edit   | `PUT /api/levels/:id`    | `{ "level_name": "...", "is_active": true }` |
 | Hapus  | `DELETE /api/levels/:id` | Soft delete (`is_active` = false)     |
 
-`level_name` wajib dan tidak boleh sama dengan level lain (`Level already exists`). Position tetap memakai master `GET /api/positions` yang sudah ada.
+`level_name` wajib dan tidak boleh sama dengan level lain yang **aktif** (`Level already exists`). Level yang sudah dihapus (nonaktif) tidak dihitung, jadi namanya boleh dipakai lagi. Mengaktifkan kembali level nonaktif (`is_active: true`) akan ditolak bila namanya sudah dipakai level aktif lain. Position tetap memakai master `GET /api/positions` yang sudah ada.
 
 ## Pesan error yang perlu ditangani
 

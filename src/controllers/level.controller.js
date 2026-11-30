@@ -84,7 +84,15 @@ class LevelController {
       if (level_name !== undefined && !level_name?.trim()) {
         return errorResponse(res, "Level name is required", 400);
       }
-      if (level_name && (await levelService.checkLevelExists(level_name.trim(), id, isDoubleDatabase))) {
+      // Check the resulting name whenever the level ends up active, including
+      // reactivating an inactive level whose name is now used by another one.
+      const nextName = level_name ? level_name.trim() : existing.level_name;
+      const nextActive = req.body.is_active !== undefined ? req.body.is_active : existing.is_active;
+      if (
+        (level_name || req.body.is_active !== undefined) &&
+        nextActive &&
+        (await levelService.checkLevelExists(nextName, id, isDoubleDatabase))
+      ) {
         return errorResponse(res, "Level already exists", 400);
       }
 

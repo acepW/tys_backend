@@ -39,6 +39,17 @@ Response divisi dan posisi sekarang membawa induknya:
 - Kelompokkan daftar position supaya mudah dibaca, misalnya berdasarkan `division?.division_name ?? department?.department_name ?? "Global"`.
 - Saat membuka form edit data lama, nilai yang tersimpan bisa saja tidak ada di daftar hasil filter (data lama yang belum dirapikan). Tetap tampilkan nilainya; backend hanya mengecek kalau salah satu dari ketiganya **diubah**.
 
+### Form user: posisi global tanpa department/divisi (sejak 2026-11-30)
+
+Di form **user**, posisi wajib. Department dan divisi wajib, **kecuali** posisinya global (`department` dan `division` di response position bernilai `null`, mis. Direktur, Vice Director, Developer, Staff):
+
+- Department dan divisi jangan dibuat wajib di sisi frontend sebelum posisi diketahui. Supaya posisi global bisa dipilih tanpa department, isi dropdown posisi dari `GET /api/positions` (tanpa filter) selama department masih kosong; setelah department dipilih, pakai filter seperti biasa.
+- Posisi global: department dan divisi boleh kosong, boleh juga hanya department. Divisi tanpa department tetap ditolak.
+- Posisi divisi atau level department: department dan divisi wajib (`Department is required` / `Division is required`, 400). Ini juga berlaku saat edit: mengosongkan department/divisi user non-global, atau mengosongkan posisi (`Position is required`), ditolak 400.
+- Kirim kosong sebagai `null` atau `""`; keduanya disimpan sebagai null.
+
+Form employee tidak berubah: ketiganya tetap boleh kosong.
+
 Pilihan dari dropdown berantai selalu lolos validasi. Kalau tetap ditolak, tampilkan `message` dari response:
 
 | Status | Arti | Contoh `message` |
