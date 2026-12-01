@@ -24,7 +24,7 @@ Tracking perubahan isian item Purchase Request, good receipt GA Purchase Order, 
 | Qty PR                        | Tetap boleh desimal. Bilangan bulat hanya wajib saat receipt mode serial                                                                    |
 | Serial number                 | Diisi per unit saat good receipt GAPO, disimpan di inventory, ikut dicocokkan seperti `brand`, `size`, dll. Unik per master barang jika diisi (dicek terhadap inventory qty > 0 dan draft receipt lain) |
 | Mode receipt                  | Dipilih per receipt. Dengan serial: serial wajib per unit, setiap unit jadi 1 baris inventory qty 1 dengan kode sendiri. Tanpa serial: qty saja, 1 baris dengan 1 kode (seperti alur sekarang) |
-| Kode produk                   | Format `KODE-00001`, dibuat saat masuk inventory (bukan di receipt). Urutan = nomor terbesar kode barang itu di inventory + 1. Tidak dipakai ulang |
+| Kode produk                   | Format `KODE-001` (minimal 3 digit sejak 2026-12-01; ~~`KODE-00001`~~), dibuat saat masuk inventory (bukan di receipt). Urutan = nomor terbesar kode barang itu di inventory + 1. Tidak dipakai ulang |
 | Accept                        | Tetap harus seluruh qty tersisa sekaligus                                                                                                   |
 | Return                        | Simpan draft receipt dulu (belum masuk inventory, bisa diedit/dihapus), lalu Accept semua atau Return. Mode serial pilih unit, mode tanpa serial isi `quantity_returned`. Sisanya masuk inventory |
 | Draft receipt                 | Selama ada draft, aksi lain untuk item itu diblok                                                                                           |
@@ -136,7 +136,7 @@ Tidak ada perubahan body. `id_master_item`, `item_name`, dan `model_number` disa
 | Field            | Isi                                                                                                         |
 | ---------------- | ----------------------------------------------------------------------------------------------------------- |
 | `id_master_item` | Master barang. `null` untuk inventory lama                                                                   |
-| `product_code`   | Kode produk `KODE-00001`. `null` untuk inventory lama dan barang tanpa master                                |
+| `product_code`   | Kode produk `KODE-001` (~~`KODE-00001`~~, diubah 2026-12-01). `null` untuk inventory lama dan barang tanpa master                                |
 | `model_number`   | Model barang, disalin dari item GA PO                                                                        |
 | `serial_number`  | Tetap ada. Sekarang diisi per unit dari good receipt (fase 4). Baris yang punya serial selalu berisi qty 1   |
 
@@ -162,7 +162,7 @@ Kalau tidak ada yang cocok, dibuat baris baru. Akibatnya:
 ### Kode produk
 
 - Dibuat saat **baris inventory baru** dibuat untuk barang dengan master. Menambah qty ke baris yang sudah ada tidak membuat kode baru.
-- Nomor berikutnya = nomor terbesar `KODE-xxxxx` yang sudah ada di inventory untuk kode barang itu + 1, minimal 5 digit (`LTP-00001`, ..., `LTP-99999`, `LTP-100000`). Urutan berlaku global untuk semua company dan lokasi.
+- Nomor berikutnya = nomor terbesar yang sudah ada di inventory untuk kode barang itu + 1, **minimal 3 digit** (`LTP-001`, ..., `LTP-999`, `LTP-1000`). ~~Minimal 5 digit (`LTP-00001`, ..., `LTP-99999`, `LTP-100000`).~~ Diubah 2026-12-01; kode lama dipendekkan oleh `npm run db:sync-procurement-maintenance` (`LTP-00012` → `LTP-012`), termasuk salinannya di item stock opname. Nomor terbesar dibandingkan sebagai **angka**, jadi kode dengan lebar berbeda tidak pernah menghasilkan kode dobel. Urutan berlaku global untuk semua company dan lokasi.
 - Kode tidak pernah dipakai ulang karena baris inventory tidak dihapus (qty 0 tetap ada).
 - Baris tujuan movement yang baru **membawa kode baris sumber**, jadi kode yang sama bisa ada di beberapa lokasi (untuk barang tanpa serial yang dipindah sebagian).
 - Inventory lama tanpa master tetap tanpa kode.

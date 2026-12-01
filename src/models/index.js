@@ -450,6 +450,11 @@ const syncModel = async (
 const syncProcurementModels = async () => {
   const order = [
     "MasterItem",
+    // Before the purchase request and GA PO items, whose id_inventory (maintenance
+    // items, 2026-12-01) refers to it; inventories only need master items,
+    // companies and locations.
+    "InventoryLocation",
+    "Inventory",
     "PurchaseRequest",
     "GaPurchaseOrder",
     "PurchaseRequestItem",
@@ -458,8 +463,6 @@ const syncProcurementModels = async () => {
     "GaPurchaseOrderVerificationProgress",
     "GaPurchaseOrderItemReceipt",
     "GaPurchaseOrderItemRealization",
-    "InventoryLocation",
-    "Inventory",
     "GaPurchaseOrderItemReceiptUnit",
     "InventoryRequest",
     "InventoryRequestUnit",

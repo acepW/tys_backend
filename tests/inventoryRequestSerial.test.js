@@ -60,11 +60,10 @@ function mockStore(t) {
     }],
     [db.GaPurchaseOrderItemReceiptUnit, "findOne", async ({ where }) =>
       store.draftUnits.find((unit) => where.serial_number.includes(unit.serial_number)) || null],
+    // Product codes so far, for the next number.
+    [db.Inventory, "findAll", async () =>
+      store.inventories.filter((inv) => inv.product_code).map((inv) => ({ product_code: inv.product_code }))],
     [db.Inventory, "findOne", async ({ where }) => {
-      if (where.product_code) {
-        const codes = store.inventories.map((inv) => inv.product_code).filter(Boolean).sort().reverse();
-        return codes.length ? { product_code: codes[0] } : null;
-      }
       // Serial number check: rows of the master item still in stock.
       if (where.serial_number && !where[Op.and])
         return store.inventories.find((inv) => where.serial_number.includes(inv.serial_number) && inv.quantity > 0) || null;
@@ -130,8 +129,8 @@ test("Approving an inventory request with serial numbers stocks each unit as its
   await inventoryRequestService.approve(1, 9, "OK", false);
   assert.deepEqual(store.inventories.map((inv) => [inv.product_code, inv.serial_number, inv.quantity, inv.item_name,
     inv.model_number, inv.id_master_item]), [
-    ["LTP-00001", "SN-1", 1, "Laptop", "Latitude 5440", 1],
-    ["LTP-00002", "SN-2", 1, "Laptop", "Latitude 5440", 1],
+    ["LTP-001", "SN-1", 1, "Laptop", "Latitude 5440", 1],
+    ["LTP-002", "SN-2", 1, "Laptop", "Latitude 5440", 1],
   ]);
   assert.deepEqual(store.units.map((unit) => unit.id_inventory), [50, 51]);
   // The units link their rows; the request itself has no single row.
@@ -145,6 +144,6 @@ test("Approving an inventory request without serial numbers adds one coded row",
   assert.equal(store.requests[0].has_serial_number, false);
   await inventoryRequestService.approve(1, 9, null, false);
   assert.deepEqual(store.inventories.map((inv) => [inv.product_code, inv.serial_number, inv.quantity]),
-    [["LTP-00001", null, 2]]);
+    [["LTP-001", null, 2]]);
   assert.equal(store.requests[0].id_inventory, 50);
 });

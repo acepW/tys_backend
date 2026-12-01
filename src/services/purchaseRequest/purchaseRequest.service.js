@@ -9,6 +9,77 @@ const {
   deactivateFiles,
   documentNumbers,
 } = require("../procurement/shared");
+const {
+  MAINTENANCE_FACILITY_ITEM_CATEGORIES,
+  MAINTENANCE_ITEM_TYPES,
+  MAINTENANCE_TYPES,
+  ORDER_TYPES,
+  isMaintenanceFacility,
+} = require("../procurement/maintenanceFacility");
+
+const procurementTypes = ["Pengadaan Rutin", "Pembaruan Stok", "Pengadaan Baru"];
+const itemCategories = ["item", "services"];
+const specFields = ["brand", "model_number", "size", "material", "other"];
+
+// Checks the items of a purchase request against its header category; returns
+// the first problem or null. Other categories keep the rules they always had.
+// Maintenance & Facility (docs/procurement-maintenance-facility.md): maintenance
+// items are an inventory item (id_inventory, quantity, unit, specification) or a
+// job typed by hand (item_name only), both with a maintenance_type; facility items
+// are typed by hand; every one needs a location.
+function validateItems(items, category) {
+  if (!Array.isArray(items) || !items.length)
+    return "items must be a non-empty array";
+  const maintenanceFacility = isMaintenanceFacility(category);
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (!item || typeof item !== "object" || Array.isArray(item))
+      return `items[${i}] must be an object`;
+    if (item.files_product !== undefined && !Array.isArray(item.files_product))
+      return `items[${i}].files_product must be an array`;
+    if (!maintenanceFacility) {
+      const masterId = Number(item.id_master_item);
+      if (!Number.isInteger(masterId) || masterId <= 0)
+        return `items[${i}].id_master_item is required`;
+      if (item.model_number != null && typeof item.model_number !== "string")
+        return `items[${i}].model_number must be a string`;
+      if (!item.quantity_unit?.trim())
+        return `items[${i}].quantity_unit is required`;
+      if (!Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0)
+        return `items[${i}].quantity must be positive`;
+      if (!procurementTypes.includes(item.procurement_type))
+        return `items[${i}].procurement_type is invalid`;
+      if (!itemCategories.includes(item.item_category))
+        return `items[${i}].item_category must be item or services`;
+      continue;
+    }
+    if (!MAINTENANCE_FACILITY_ITEM_CATEGORIES.includes(item.item_category))
+      return `items[${i}].item_category must be maintenance or facility`;
+    if (typeof item.location !== "string" || !item.location.trim())
+      return `items[${i}].location is required`;
+    const isItem = item.item_category === "maintenance" && item.maintenance_item_type === "item";
+    if (item.item_category === "maintenance") {
+      if (!MAINTENANCE_ITEM_TYPES.includes(item.maintenance_item_type))
+        return `items[${i}].maintenance_item_type must be item or non item`;
+      if (!MAINTENANCE_TYPES.includes(item.maintenance_type))
+        return `items[${i}].maintenance_type must be ${MAINTENANCE_TYPES.join(" or ")}`;
+    }
+    if (isItem) {
+      const inventoryId = Number(item.id_inventory);
+      if (!Number.isInteger(inventoryId) || inventoryId <= 0)
+        return `items[${i}].id_inventory is required`;
+      if (item.model_number != null && typeof item.model_number !== "string")
+        return `items[${i}].model_number must be a string`;
+      if (!item.quantity_unit?.trim())
+        return `items[${i}].quantity_unit is required`;
+      if (!Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0)
+        return `items[${i}].quantity must be positive`;
+    } else if (typeof item.item_name !== "string" || !item.item_name.trim()) {
+      return `items[${i}].item_name is required`;
+    }
+  }
+  return null;
+}
 
 // item_name is not taken from the input; it is copied from the master item.
 const itemFields = [
@@ -32,6 +103,13 @@ const masterItemInclude = () => ({
   attributes: ["id", "item_code", "item_name"],
 });
 
+// Inventory row a maintenance item maintains.
+const inventoryInclude = () => ({
+  model: models.db1.Inventory,
+  as: "inventory",
+  attributes: ["id", "product_code", "item_name", "serial_number", "id_inventory_location", "id_company"],
+});
+
 function itemPayload(item, parent, master, userId) {
   const data = {
     id_purchase_request: parent.id,
@@ -45,7 +123,56 @@ function itemPayload(item, parent, master, userId) {
   return data;
 }
 
+// A Maintenance & Facility item. Every column is set, so an item switched from
+// one kind to another keeps nothing of the old one. A maintenance item copies its
+// name and master item from the inventory row; the specification defaults to the
+// row's and may be changed (P4). Typed items have no master, quantity or
+// specification.
+function maintenanceFacilityPayload(item, parent, inventory, userId) {
+  const isMaintenance = item.item_category === "maintenance";
+  const isItem = isMaintenance && item.maintenance_item_type === "item";
+  const data = {
+    id_purchase_request: parent.id,
+    purchase_request_category: parent.purchase_request_category,
+    item_category: item.item_category,
+    maintenance_item_type: isMaintenance ? item.maintenance_item_type : null,
+    maintenance_type: isMaintenance ? item.maintenance_type : null,
+    location: item.location.trim(),
+    id_inventory: isItem ? inventory.id : null,
+    id_master_item: isItem ? inventory.id_master_item ?? null : null,
+    item_name: isItem ? inventory.item_name : item.item_name.trim(),
+    quantity_unit: isItem ? item.quantity_unit : null,
+    quantity: isItem ? item.quantity : null,
+    procurement_type: null,
+    remarks: item.remarks ?? null,
+    id_requester: userId,
+  };
+  for (const field of specFields)
+    data[field] = isItem ? (item[field] !== undefined ? item[field] : inventory[field] ?? null) : null;
+  return data;
+}
+
 class PurchaseRequestService {
+  validateItems(items, category) {
+    return validateItems(items, category);
+  }
+
+  // Inventory rows still in stock, by id; fails when one is missing or empty (P4).
+  async stockedInventories(ids, t1) {
+    const unique = [...new Set(ids.map(Number))];
+    if (!unique.length) return new Map();
+    const rows = await models.db1.Inventory.findAll({
+      where: { id: unique },
+      attributes: ["id", "id_master_item", "item_name", ...specFields, "quantity"],
+      transaction: t1,
+    });
+    const byId = new Map(rows.map((row) => [Number(row.id), row]));
+    for (const id of unique)
+      if (!byId.has(id) || !(Number(byId.get(id).quantity) > 0))
+        fail(`Inventory ${id} not found or out of stock`, 404);
+    return byId;
+  }
+
   async getNo(isDoubleDatabase = true) {
     return (
       await documentNumbers("PurchaseRequest", "PUR", isDoubleDatabase)
@@ -82,6 +209,7 @@ class PurchaseRequestService {
             attributes: ["id", "name", "email"],
           },
           masterItemInclude(),
+          inventoryInclude(),
           {
             model: db.File,
             as: "files_product",
@@ -155,13 +283,27 @@ class PurchaseRequestService {
     });
     const existingIds = new Set(existing.map((row) => row.id));
     const kept = new Set();
-    const masters = await this.activeMasters(
-      items.map((item) => item.id_master_item),
-      t1,
-    );
+    // Maintenance & Facility items have no master item; a maintenance item
+    // points at an inventory row instead.
+    const maintenanceFacility = isMaintenanceFacility(parent.purchase_request_category);
+    const masters = maintenanceFacility
+      ? new Map()
+      : await this.activeMasters(
+          items.map((item) => item.id_master_item),
+          t1,
+        );
+    const inventories = maintenanceFacility
+      ? await this.stockedInventories(
+          items
+            .filter((item) => item.item_category === "maintenance" && item.maintenance_item_type === "item")
+            .map((item) => item.id_inventory),
+          t1,
+        )
+      : new Map();
     for (const item of items) {
-      const master = masters.get(Number(item.id_master_item));
-      const data = itemPayload(item, parent, master, userId);
+      const data = maintenanceFacility
+        ? maintenanceFacilityPayload(item, parent, inventories.get(Number(item.id_inventory)), userId)
+        : itemPayload(item, parent, masters.get(Number(item.id_master_item)), userId);
       let id;
       if (item.id != null) {
         id = Number(item.id);
@@ -230,8 +372,18 @@ class PurchaseRequestService {
         fail("Only pending purchase requests can be edited", 409);
       if (parent.id_user_request !== userId)
         fail("Only the creator can edit this purchase request", 403);
-      await mirrorUpdate("PurchaseRequest", id, data, t1, t2);
       const updated = { ...parent.toJSON(), ...data };
+      // Items are checked against the category after the edit.
+      if (items !== undefined) {
+        const invalid = validateItems(items, updated.purchase_request_category);
+        if (invalid) fail(invalid);
+      } else if (
+        isMaintenanceFacility(updated.purchase_request_category) !==
+        isMaintenanceFacility(parent.purchase_request_category)
+      ) {
+        fail("items must be sent when the category changes to or from Maintenance & Facility");
+      }
+      await mirrorUpdate("PurchaseRequest", id, data, t1, t2);
       if (items !== undefined)
         await this.syncItems(updated, items, userId, t1, t2);
       else if (data.purchase_request_category !== undefined) {
@@ -308,7 +460,11 @@ class PurchaseRequestService {
           ) {
             fail("item_decisions contains an invalid item or decision");
           }
-          if (!assetCategories.includes(decision.asset_category))
+          // Maintenance & Facility items never reach inventory, so they have no
+          // asset category (P7).
+          const item = items.find((row) => row.id === itemId);
+          const needsAssetCategory = !MAINTENANCE_FACILITY_ITEM_CATEGORIES.includes(item.item_category);
+          if (needsAssetCategory && !assetCategories.includes(decision.asset_category))
             fail("item_decisions asset_category must be asset or non asset");
           seen.add(itemId);
           if (decision.decision === "approved") approved++;
@@ -317,7 +473,7 @@ class PurchaseRequestService {
             itemId,
             {
               ga_decision: decision.decision,
-              asset_category: decision.asset_category,
+              asset_category: needsAssetCategory ? decision.asset_category : null,
             },
             t1,
             t2,
@@ -360,13 +516,20 @@ class PurchaseRequestService {
     return this.getById(id);
   }
 
-  async getToProcessGaOrder(idCompany) {
+  // orderType (P10): general or maintenance & facility items only, since one GA
+  // purchase order never mixes them.
+  async getToProcessGaOrder(idCompany, orderType) {
     const db = models.db1;
     const parentWhere = { status: "approved ga" };
     if (idCompany) parentWhere.id_company = idCompany;
+    const where = { ga_decision: "approved", id_ga_purchase_order: null };
+    if (orderType) {
+      if (!ORDER_TYPES.includes(orderType)) fail(`order_type must be one of: ${ORDER_TYPES.join(", ")}`);
+      where.item_category = orderType === "general" ? itemCategories : MAINTENANCE_FACILITY_ITEM_CATEGORIES;
+    }
     return (
       await db.PurchaseRequestItem.findAll({
-        where: { ga_decision: "approved", id_ga_purchase_order: null },
+        where,
         include: [
           {
             model: db.PurchaseRequest,
@@ -380,6 +543,7 @@ class PurchaseRequestService {
             attributes: ["id", "name", "email"],
           },
           masterItemInclude(),
+          inventoryInclude(),
           {
             model: db.File,
             as: "files_product",

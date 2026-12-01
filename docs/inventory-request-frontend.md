@@ -245,7 +245,7 @@ Yang terjadi saat approve:
 
 - **Tanpa serial**: jika sudah ada inventory tanpa serial dengan master barang (`id_master_item`), `brand`, `model_number`, `size`, `material`, `other`, `id_company`, dan `id_inventory_location` yang **sama persis** (kosong dianggap sama), `quantity` request ditambahkan ke inventory tersebut. Stok dari GA PO dan dari request memakai aturan yang sama, jadi bisa tergabung. Barang yang sama di company atau lokasi lain menjadi data inventory terpisah.
 - **Dengan serial**: setiap unit menjadi baris inventory sendiri (qty 1) dengan kode produk sendiri. Serial dicek lagi terhadap stok saat approve.
-- Baris inventory baru mendapat kode produk `KODE-00001`. Request lama tanpa master barang tetap dicocokkan dengan `item_name` ke inventory lama tanpa master, tanpa kode.
+- Baris inventory baru mendapat kode produk `KODE-001` (minimal 3 digit sejak 2026-12-01; ~~`KODE-00001`~~). Request lama tanpa master barang tetap dicocokkan dengan `item_name` ke inventory lama tanpa master, tanpa kode.
 - Request lama (dibuat sebelum ada company/lokasi) harus diedit dulu untuk mengisi `id_company` sebelum bisa di-approve.
 - Jika tidak ada yang sama, dibuat data inventory baru dengan `received_date` dari request.
 - `files_product` request disalin ke inventory, dan penambahan stok tercatat di `histories` inventory beserta `received_date` request.

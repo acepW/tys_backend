@@ -7,10 +7,12 @@ const { models, db1, syncProcurementModels } = require("../src/models");
 const { Op } = require("sequelize");
 
 test("procurement tables sync in foreign-key dependency order", async (t) => {
-  const order = ["MasterItem", "PurchaseRequest", "GaPurchaseOrder", "PurchaseRequestItem",
+  // Inventories come before the purchase request and GA PO items since 2026-12-01:
+  // a maintenance item refers to an inventory row.
+  const order = ["MasterItem", "InventoryLocation", "Inventory", "PurchaseRequest", "GaPurchaseOrder", "PurchaseRequestItem",
     "PurchaseRequestVerificationProgress", "GaPurchaseOrderItem",
     "GaPurchaseOrderVerificationProgress", "GaPurchaseOrderItemReceipt", "GaPurchaseOrderItemRealization",
-    "InventoryLocation", "Inventory", "GaPurchaseOrderItemReceiptUnit", "InventoryRequest", "InventoryRequestUnit",
+    "GaPurchaseOrderItemReceiptUnit", "InventoryRequest", "InventoryRequestUnit",
     "InventoryRequestVerificationProgress", "InventoryOpname", "InventoryOpnameItem", "InventoryOpnameItemDetail",
     "InventoryOpnameVerificationProgress", "InventoryMovement", "InventoryMovementVerificationProgress",
     "InventoryHistory"];
@@ -776,6 +778,7 @@ test("Accepted goods add quantity to a matching inventory row or create a new on
     orderFindByPk: models.db1.GaPurchaseOrder.findByPk,
     itemFindOne: models.db1.GaPurchaseOrderItem.findOne,
     findOne: models.db1.Inventory.findOne,
+    findAll: models.db1.Inventory.findAll,
     invUpdate: models.db1.Inventory.update,
     invCreate: models.db1.Inventory.create,
     history: models.db1.InventoryHistory.create,
@@ -788,6 +791,7 @@ test("Accepted goods add quantity to a matching inventory row or create a new on
     models.db1.GaPurchaseOrder.findByPk = originals.orderFindByPk;
     models.db1.GaPurchaseOrderItem.findOne = originals.itemFindOne;
     models.db1.Inventory.findOne = originals.findOne;
+    models.db1.Inventory.findAll = originals.findAll;
     models.db1.Inventory.update = originals.invUpdate;
     models.db1.Inventory.create = originals.invCreate;
     models.db1.InventoryHistory.create = originals.history;
@@ -806,9 +810,9 @@ test("Accepted goods add quantity to a matching inventory row or create a new on
   models.db1.GaPurchaseOrderItem.findOne = async ({ where }) => items.find((item) => item.id === where.id);
   const wheres = [];
   models.db1.MasterItem.findByPk = async (id) => ({ id, item_code: "PRN" });
+  // Product code lookup: the PRN codes so far (a 5-digit one kept from before 2026-12-01).
+  models.db1.Inventory.findAll = async () => [{ product_code: "PRN-00009" }];
   models.db1.Inventory.findOne = async ({ where }) => {
-    // Product code lookup: the highest PRN code so far.
-    if (where.product_code) return { product_code: "PRN-00009" };
     wheres.push(where);
     return where[Op.and].some((cond) => cond.brand === "HP") ? { id: 7, quantity: "3.00" } : null;
   };
@@ -843,7 +847,7 @@ test("Accepted goods add quantity to a matching inventory row or create a new on
   assert.deepEqual(wheres[0][Op.and].slice(7), [{ id_company: 2 }, { id_inventory_location: 4 }]);
   assert.deepEqual(writes, [
     ["update", 7, 5, "asset"], ["history", 7, 21, 31, 2, "2026-10-12"], ["file", 7, "b.png"],
-    ["create", "Canon", 1, "non asset", "2026-10-14", 2, 4, 3, "PRN-00010", null], ["history", 8, 22, 32, 1, "2026-10-14"],
+    ["create", "Canon", 1, "non asset", "2026-10-14", 2, 4, 3, "PRN-010", null], ["history", 8, 22, 32, 1, "2026-10-14"],
   ]);
 
   company.id_inventory_location = null;

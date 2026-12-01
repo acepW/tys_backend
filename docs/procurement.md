@@ -64,7 +64,48 @@ Semua endpoint memakai autentikasi yang sama dengan modul lain.
 ```
 
 - `PATCH /api/purchase-requests/ga/reject/:id`: body `{ "note": "Alasan" }` menolak seluruh item.
-- `GET /api/purchase-requests/to-process-ga-order` menampilkan item yang disetujui GA dan belum masuk order. Bisa difilter dengan `id_company`.
+- `GET /api/purchase-requests/to-process-ga-order` menampilkan item yang disetujui GA dan belum masuk order. Bisa difilter dengan `id_company` dan (sejak 2026-12-01) `order_type`: `general` (item `item`/`services`) atau `maintenance & facility` (item `maintenance`/`facility`). Pakai filter ini supaya form GA PO hanya menampilkan satu jenis.
+
+### Kategori Maintenance & Facility (sejak 2026-12-01)
+
+Kalau `purchase_request_category` = **`Maintenance & Facility`** (tanpa membedakan huruf besar/kecil), isian item berbeda. Rancangan dan keputusan: [procurement-maintenance-facility.md](procurement-maintenance-facility.md). Kategori lain tetap memakai aturan di atas dan tidak boleh berisi item `maintenance`/`facility`.
+
+```json
+{
+  "purchase_request_no": "PUR-TYSCG-2026-0002",
+  "id_company": 1,
+  "purchase_request_category": "Maintenance & Facility",
+  "items": [
+    { "item_category": "maintenance", "maintenance_item_type": "item", "id_inventory": 15, "brand": "Daikin",
+      "quantity_unit": "unit", "quantity": 1, "maintenance_type": "Routine Maintenance", "location": "Lantai 2, Ruang Meeting" },
+    { "item_category": "maintenance", "maintenance_item_type": "non item", "item_name": "Perbaikan atap bocor",
+      "maintenance_type": "Urgent Maintenance", "location": "Gudang belakang" },
+    { "item_category": "facility", "item_name": "Pasang partisi ruang HR", "location": "Lantai 3" }
+  ]
+}
+```
+
+| Isian | Maintenance – Item | Maintenance – Non Item | Facility |
+| --- | --- | --- | --- |
+| `item_category` | `maintenance` | `maintenance` | `facility` |
+| `maintenance_item_type` | `item` | `non item` | - |
+| Barang | `id_inventory` wajib: baris inventory dengan qty > 0 (barang yang dimaintenance). `item_name` dan `id_master_item` disalin dari inventory | `item_name` wajib, diketik | `item_name` wajib, diketik |
+| `quantity`, `quantity_unit` | Wajib | Tidak diisi (`null`) | Tidak diisi (`null`) |
+| `brand`, `model_number`, `size`, `material`, `other` | Opsional; default dari inventory | Tidak diisi | Tidak diisi |
+| `maintenance_type` (pengganti `procurement_type`) | Wajib: `Routine Maintenance` / `Urgent Maintenance` | Wajib | Tidak ada |
+| `location` | Wajib (teks) | Wajib | Wajib |
+| `remarks`, `files_product` | Opsional | Opsional | Opsional |
+
+- Satu Purchase Request Maintenance & Facility boleh berisi item maintenance dan facility sekaligus.
+- Item ini tidak punya `id_master_item` dari body dan `procurement_type` selalu `null`. Response item membawa `inventory` (`id`, `product_code`, `item_name`, `serial_number`, `id_inventory_location`, `id_company`) untuk Maintenance – Item.
+- Edit (`PUT`): item dicek terhadap kategori **setelah** edit. Mengganti kategori dari/ke Maintenance & Facility wajib mengirim `items` lagi (400 `items must be sent when the category changes to or from Maintenance & Facility`).
+- GA approve: item Maintenance & Facility **tidak** memakai `asset_category` (tidak masuk inventory); nilai yang dikirim diabaikan dan disimpan `null`. Item lain tetap wajib `asset_category`.
+
+| HTTP | Pesan | Kapan |
+| --- | --- | --- |
+| 400 | `items[i].item_category must be maintenance or facility` | Kategori Maintenance & Facility dengan item lain |
+| 400 | `items[i].location is required`, `items[i].maintenance_item_type must be item or non item`, `items[i].maintenance_type must be Routine Maintenance or Urgent Maintenance`, `items[i].id_inventory is required`, `items[i].item_name is required` | Isian Maintenance & Facility |
+| 404 | `Inventory <id> not found or out of stock` | `id_inventory` tidak ada atau qty 0 |
 
 ## GA Purchase Order
 
@@ -103,7 +144,9 @@ Semua endpoint memakai autentikasi yang sama dengan modul lain.
 
 Jika `files_product` item tidak dikirim saat create, file produk dari Purchase Request disalin. Jika `estimated_total_price`, `sub_total`, atau `total` tidak dikirim, nilainya dihitung dari quantity, harga satuan, dan nominal pajak yang dikirim. Item sumber langsung ditandai sudah masuk order dalam transaksi yang sama.
 
-- `GET /api/ga-purchase-orders` dan `GET /api/ga-purchase-orders/:id` menampilkan item, file, dan verification progress. Daftar dapat difilter dengan `id_company` dan `status`.
+- `GET /api/ga-purchase-orders` dan `GET /api/ga-purchase-orders/:id` menampilkan item, file, dan verification progress. Daftar dapat difilter dengan `id_company`, `status`, dan (sejak 2026-12-01) `order_type`.
+
+**GA PO Maintenance & Facility (sejak 2026-12-01).** Kolom `order_type` di header: `general` atau `maintenance & facility`, diisi otomatis dari item saat create (GA PO lama: `general`). Satu GA PO tidak boleh mencampur item Maintenance & Facility dengan item lain (400 `... maintenance & facility items cannot be mixed with other items in one GA purchase order`). Nomor GA PO tetap memakai urutan `GAPO-...` yang sama. Item tanpa qty (maintenance non item, facility) dihitung sebagai qty 1 untuk `estimated_total_price`. Item GA PO ikut membawa `maintenance_item_type`, `maintenance_type`, `location`, `id_inventory`, dan `inventory`. Alurnya ada di [ga-purchase-order-status.md](ga-purchase-order-status.md): setelah kasir approve statusnya `request realization` (bukan `request receiving`), hanya purchase realization, dan **tidak pernah masuk inventory**.
 - `PUT /api/ga-purchase-orders/:id` hanya dapat dilakukan pembuat selama status `request ga manager`. `items` yang dikirim menggantikan daftar lama; item yang dihapus dari draft dilepas kembali agar dapat masuk order lain.
 ### Alur approval GA Purchase Order
 
@@ -113,7 +156,7 @@ Jika `files_product` item tidak dikirim saat create, file produk dari Purchase R
 | 2. HRGA SPV/Manager | `PATCH /ga-manager/approve/:id` | `request ga manager` → `request director` |
 | 3. Direktur | `PATCH /director/approve/:id` | `request director` → `request spv/manager fat` |
 | 4. Internal FAT SPV/Manager | `PATCH /fat/approve/:id` | `request spv/manager fat` → `request cashier` |
-| 5. Cashier | `PATCH /cashier/approve/:id` | `request cashier` → `request receiving` |
+| 5. Cashier | `PATCH /cashier/approve/:id` | `request cashier` → `request receiving` (GA PO Maintenance & Facility: → `request realization`) |
 | 6. GA Staff (per item) | `/ga-staff/realization`, `/ga-staff/accept`, `/ga-staff/receipt` (draft good receipt), `/ga-staff/receipt/accept`, `/ga-staff/return`, `/ga-staff/refund` (`/:id/items/:itemId`); refund di-approve FAT lewat `/fat/refund/approve/:id/items/:itemId` | `request receiving` → `finished` setelah semua item accepted / refunded |
 
 Semua endpoint di atas berawalan `/api/ga-purchase-orders`. Penolakan memakai `/ga-manager/reject/:id`, `/director/reject/:id`, `/fat/reject/:id`, atau `/cashier/reject/:id` dengan body `{ "note": "Alasan" }`, dan mengubah status menjadi `rejected ga manager`, `rejected director`, `rejected spv/manager fat`, atau `rejected cashier`.

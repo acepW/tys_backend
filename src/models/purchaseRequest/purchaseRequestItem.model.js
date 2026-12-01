@@ -50,8 +50,9 @@ module.exports = (sequelize) => {
         type: DataTypes.STRING(255),
         allowNull: false,
       },
-      quantity_unit: { type: DataTypes.STRING(100), allowNull: false },
-      quantity: { type: DataTypes.DECIMAL(15, 2), allowNull: false },
+      // Empty only for maintenance (non item) and facility items (2026-12-01).
+      quantity_unit: { type: DataTypes.STRING(100), allowNull: true },
+      quantity: { type: DataTypes.DECIMAL(15, 2), allowNull: true },
       id_requester: {
         type: DataTypes.INTEGER,
         allowNull: false,
@@ -63,13 +64,36 @@ module.exports = (sequelize) => {
           "Pembaruan Stok",
           "Pengadaan Baru",
         ),
-        allowNull: false,
+        allowNull: true,
+        comment: "Empty for maintenance and facility items, which use maintenance_type instead",
       },
       item_category: {
-        type: DataTypes.ENUM("item", "services"),
+        type: DataTypes.ENUM("item", "services", "maintenance", "facility"),
         allowNull: false,
         defaultValue: "item",
-        comment: "Item category, set by requester on create",
+        comment: "Item category, set by requester on create; maintenance / facility only under the Maintenance & Facility category",
+      },
+      // Maintenance & Facility items (docs/procurement-maintenance-facility.md).
+      maintenance_item_type: {
+        type: DataTypes.ENUM("item", "non item"),
+        allowNull: true,
+        comment: "Maintenance: an item from inventory (item) or a job typed by hand (non item)",
+      },
+      maintenance_type: {
+        type: DataTypes.ENUM("Routine Maintenance", "Urgent Maintenance"),
+        allowNull: true,
+        comment: "Maintenance items only, in place of procurement_type",
+      },
+      location: {
+        type: DataTypes.STRING(500),
+        allowNull: true,
+        comment: "Where the maintenance or facility work is; required for those items",
+      },
+      id_inventory: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        references: { model: "inventories", key: "id" },
+        comment: "Maintenance item: the inventory row being maintained",
       },
       asset_category: {
         type: DataTypes.ENUM("asset", "non asset"),
@@ -111,6 +135,11 @@ module.exports = (sequelize) => {
     PurchaseRequestItem.belongsTo(models.GaPurchaseOrder, {
       foreignKey: "id_ga_purchase_order",
       as: "ga_purchase_order",
+    });
+    PurchaseRequestItem.belongsTo(models.Inventory, {
+      foreignKey: "id_inventory",
+      as: "inventory",
+      constraints: false,
     });
     PurchaseRequestItem.hasMany(models.File, {
       foreignKey: "fileable_id",
