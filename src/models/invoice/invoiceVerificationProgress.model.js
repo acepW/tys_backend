@@ -122,6 +122,17 @@ module.exports = (sequelize) => {
       onUpdate: "CASCADE",
     });
 
+    // Every file of the step, whatever its category: files sent with the step
+    // itself (revision, rejections) and snapshots of the files the step stored
+    // on another record (payment proof, tax/final invoice, withholding tax
+    // receipt, cancellation files, transfer proof).
+    InvoiceVerificationProgress.hasMany(models.File, {
+      foreignKey: "fileable_id",
+      constraints: false,
+      scope: { fileable_type: "invoice_verification_progress" },
+      as: "attachments",
+    });
+
     // Client chat proof attached to a revision request
     InvoiceVerificationProgress.hasMany(models.File, {
       foreignKey: "fileable_id",

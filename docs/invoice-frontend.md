@@ -352,8 +352,9 @@ Semua field opsional. Field yang tidak dikirim tetap memakai nilai lama.
       { "id": 101, "status": "created", "note": "Invoice created from incoming payment list", "user": { "id": 7, "name": "AR AP" }, "revision_attachment": [] },
       { "id": 102, "status": "submitted", "note": "Invoice submitted", "user": { "id": 7, "name": "AR AP" }, "revision_attachment": [] },
       { "id": 103, "status": "approved", "note": "Invoice approved", "user": { "id": 8, "name": "SPV FAT" }, "revision_attachment": [] },
-      { "id": 104, "status": "payment uploaded", "note": "Termin 1", "user": { "id": 5, "name": "Sales A" }, "revision_attachment": [] },
-      { "id": 105, "status": "payment accepted", "note": "Sesuai", "user": { "id": 7, "name": "AR AP" }, "revision_attachment": [] },
+      { "id": 104, "status": "payment uploaded", "note": "Termin 1", "user": { "id": 5, "name": "Sales A" }, "revision_attachment": [],
+        "attachments": [ { "id": 140, "category": "payment_proof", "original_name": "bukti-1.pdf", "url": "/files/invoice/...", "mime_type": "application/pdf", "size": 98000 } ] },
+      { "id": 105, "status": "payment accepted", "note": "Sesuai", "user": { "id": 7, "name": "AR AP" }, "revision_attachment": [], "attachments": [] },
       { "id": 106, "status": "tax invoice requested", "note": "Tax invoice requested automatically after a payment was accepted", "user": { "id": 7, "name": "AR AP" }, "revision_attachment": [] }
     ]
   }
@@ -368,6 +369,22 @@ Catatan field:
 - `file_invoice` tidak lagi diisi, baik saat SPV approve maupun approve revisi. Field ini hanya terisi untuk invoice lama.
 - `revision_attachment` berisi bukti chat klien, hanya ada pada riwayat `revision requested`.
 - `wht_reject_attachment` berisi screenshot penolakan bukti potong, hanya ada pada riwayat `wht rejected`.
+- `attachments` (sejak 2026-12-01, hanya di detail) berisi **semua file milik satu langkah riwayat**, apa pun category-nya. Bedakan jenisnya lewat `category`. Pakai field ini untuk menampilkan file di timeline:
+
+  | Status riwayat                                              | `category` di `attachments`                                    |
+  | ----------------------------------------------------------- | -------------------------------------------------------------- |
+  | `payment uploaded`                                          | `payment_proof`                                                |
+  | `payment accepted` (pembayaran dari credit note/deposit)    | `payment_proof`                                                |
+  | `tax invoice issued` / `final invoice issued`               | `file_final_invoice`, `tax_invoice_attachment` (invoice ber-PPN) |
+  | `wht uploaded`                                              | `withholding_tax_receipt`                                      |
+  | `wht rejected`                                              | `wht_reject_attachment`                                        |
+  | `revision requested`                                        | `revision_attachment`                                          |
+  | `cancellation requested`                                    | `cancellation_attachment`                                      |
+  | `paid cancellation requested` / `paid cancellation resubmitted` | `cancellation_attachment`, `refund_letter`, `tax_return_note` |
+  | `paid cancellation rejected`                                | `paid_cancellation_reject_attachment`                          |
+  | `paid cancellation completed` (transfer)                    | `transfer_proof`                                               |
+
+  File di riwayat adalah salinan saat langkah itu terjadi. Kalau file aslinya diganti (misalnya bukti potong di-upload ulang setelah ditolak, atau Final Invoice di-upload ulang setelah revisi), file versi lama tetap ada di riwayat langkah sebelumnya. Riwayat yang dibuat sebelum 2026-12-01 tidak punya `attachments`, kecuali tiga lampiran langsung di atas (`revision_attachment`, `wht_reject_attachment`, `paid_cancellation_reject_attachment`). `revision_attachment` dan `wht_reject_attachment` tetap dikirim seperti sebelumnya. Detail paid cancellation (`progress`) juga memuat `attachments`.
 - `withholding_taxes` (hanya di detail): satu baris per jenis PPh yang wajib bukti potong. Lihat bagian 10.
 - `cancellations`, `converted_from`, dan `converted_to` (hanya di detail): riwayat pengajuan pembatalan/konversi dan invoice asal/hasil konversi. Lihat bagian 11.
 

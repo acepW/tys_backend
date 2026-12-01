@@ -378,6 +378,18 @@ class InvoicePaidCancellationService {
       await syncFiles("invoice_paid_cancellations", idCancellation, category, list, idUser, t1, t2);
   }
 
+  // Snapshot of the request files on the invoice progress of the request.
+  async _attachRequestFiles(progressId, idCancellation, files, t1, t2) {
+    await invoiceService._attachToProgress(
+      progressId,
+      "invoice_paid_cancellations",
+      idCancellation,
+      Object.keys(files),
+      t1,
+      t2,
+    );
+  }
+
   _summary(row) {
     const money = Number(row.invoice_amount) + Number(row.debit_note_amount);
     const debitNote = row.id_debit_note
@@ -414,7 +426,7 @@ class InvoicePaidCancellationService {
       );
       await this._syncRequestFiles(cancellation.id, files, idUser, t1, t2);
       await mirrorUpdate("Invoice", invoice.id, { status: LOCK_STATUS }, t1, t2);
-      await invoiceService._addProgress(
+      const progress = await invoiceService._addProgress(
         invoice.id,
         idUser,
         "paid cancellation requested",
@@ -422,6 +434,7 @@ class InvoicePaidCancellationService {
         t1,
         t2,
       );
+      await this._attachRequestFiles(progress.id, cancellation.id, files, t1, t2);
       return cancellation;
     });
     return this.getById(created.id, idUser);
@@ -458,7 +471,7 @@ class InvoicePaidCancellationService {
         t2,
       );
       await this._syncRequestFiles(cancellation.id, files, idUser, t1, t2);
-      await invoiceService._addProgress(
+      const progress = await invoiceService._addProgress(
         invoice.id,
         idUser,
         "paid cancellation resubmitted",
@@ -466,6 +479,7 @@ class InvoicePaidCancellationService {
         t1,
         t2,
       );
+      await this._attachRequestFiles(progress.id, cancellation.id, files, t1, t2);
     });
     return this.getById(id, idUser);
   }
@@ -585,7 +599,8 @@ class InvoicePaidCancellationService {
   /**
    * Ends a request (R7): the invoice is cancelled with its tax invoice, and so is
    * the debit note when sales chose so. Used by the director's approval without
-   * money to return, and later by the transfer and the refund.
+   * money to return, and later by the transfer and the refund. Returns the
+   * "paid cancellation completed" progress row.
    */
   async complete(cancellation, invoice, idUser, note, t1, t2) {
     const taxInvoiceStatus = {
@@ -627,7 +642,7 @@ class InvoicePaidCancellationService {
       t1,
       t2,
     );
-    await invoiceService._addProgress(
+    return invoiceService._addProgress(
       invoice.id,
       idUser,
       "paid cancellation completed",
@@ -723,7 +738,22 @@ class InvoicePaidCancellationService {
       const summary = Object.values(creditNotes)
         .map((note) => `${note.credit_note_no} ${Number(note.amount)} (deposit ${Number(note.balance)})`)
         .join(", ");
-      await this.complete(cancellation, invoice, idUser, `payment transferred, credit note ${summary}`, t1, t2);
+      const progress = await this.complete(
+        cancellation,
+        invoice,
+        idUser,
+        `payment transferred, credit note ${summary}`,
+        t1,
+        t2,
+      );
+      await invoiceService._attachToProgress(
+        progress.id,
+        "invoice_paid_cancellations",
+        cancellation.id,
+        ["transfer_proof"],
+        t1,
+        t2,
+      );
     });
     return this.getById(id, idUser);
   }
@@ -959,6 +989,7 @@ class InvoicePaidCancellationService {
         include: [
           { model: db.User, as: "user", attributes: userAttributes },
           { model: db.File, as: "paid_cancellation_reject_attachment", required: false, where: { is_active: true } },
+          { model: db.File, as: "attachments", required: false, where: { is_active: true } },
         ],
         order: [["id", "ASC"]],
       })

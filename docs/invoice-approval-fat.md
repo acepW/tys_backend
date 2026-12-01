@@ -235,6 +235,25 @@ Semua report ditunda. Data yang dibutuhkan report invoice penjualan (pembayaran,
 57. Terima bukti potong: ke-10 item wajib `checked: true` (keputusan 28), catatan per item opsional.
 58. Kolom `checklist` hanya menyimpan hasil verifikasi terakhir; checklist yang ditolak tertimpa saat bukti potong berikutnya diverifikasi. Riwayat per penolakan belum disimpan.
 
+### File di setiap langkah riwayat (disepakati dan dikerjakan 2026-12-01)
+
+59. Setiap langkah yang membawa file juga menempelkan salinan file itu ke entri riwayat (`invoice_verification_progress`) langkah tersebut. Category aslinya dipertahankan. Salinan berupa baris `File` baru yang menunjuk ke file tersimpan yang sama (`url`/`stored_name` sama, tanpa upload ulang). Salinan ini tidak ikut nonaktif saat file aslinya diganti oleh upload ulang, jadi riwayat file per langkah tetap utuh.
+
+    | Langkah                                    | Status riwayat                                   | File yang disalin                                   |
+    | ------------------------------------------ | ------------------------------------------------ | --------------------------------------------------- |
+    | Upload bukti bayar                         | `payment uploaded`                               | `payment_proof`                                     |
+    | Upload Final Invoice / FP                  | `tax invoice issued` / `final invoice issued`    | `file_final_invoice`, `tax_invoice_attachment` (invoice ber-PPN) |
+    | Upload bukti potong                        | `wht uploaded`                                   | `withholding_tax_receipt`                           |
+    | Request cancel / konversi Proforma         | `cancellation requested`                         | `cancellation_attachment`                           |
+    | Request / resubmit cancel invoice terbayar | `paid cancellation requested` / `resubmitted`    | `cancellation_attachment`, `refund_letter`, `tax_return_note` |
+    | Transfer pembatalan invoice terbayar       | `paid cancellation completed`                    | `transfer_proof`                                    |
+    | Pembayaran dari credit note (deposit)      | `payment accepted` di invoice tujuan             | `payment_proof`                                     |
+
+    File yang disalin adalah file aktif di record sumber setelah langkah itu tersimpan. Contohnya, upload ulang Final Invoice setelah revisi tanpa mengirim FP baru ikut menyalin FP lama yang masih berlaku.
+60. Langkah yang sejak awal menyimpan file langsung di riwayat tetap seperti sebelumnya: `revision requested` (`revision_attachment`), `wht rejected` (`wht_reject_attachment`), dan `paid cancellation rejected` (`paid_cancellation_reject_attachment`).
+61. `GET /invoices/:id` dan detail paid cancellation memuat `attachments` di setiap entri riwayat. Isinya semua file aktif milik entri itu, apa pun category-nya, termasuk ketiga lampiran di poin 60. Alias lama `revision_attachment` dan `wht_reject_attachment` tetap ada supaya frontend yang sudah ada tidak rusak. List invoice tidak memuat file riwayat.
+62. Tidak ada backfill: entri riwayat yang dibuat sebelum 2026-12-01 tidak punya salinan file. Tidak perlu perubahan database (memakai tabel `files` yang sudah ada).
+
 ## Pertanyaan terbuka
 
 ### Tahap 4

@@ -385,6 +385,13 @@ class InvoiceService extends DualDatabaseService {
               required: false,
               where: { is_active: true },
             },
+            // Every file of the step, whatever its category
+            {
+              model: dbModels.File,
+              as: "attachments",
+              required: false,
+              where: { is_active: true },
+            },
           ],
         },
         {
@@ -1612,7 +1619,7 @@ class InvoiceService extends DualDatabaseService {
         t1,
         t2,
       );
-      await this._addProgress(
+      const progress = await this._addProgress(
         invoice.id,
         idUser,
         "payment uploaded",
@@ -1620,6 +1627,7 @@ class InvoiceService extends DualDatabaseService {
         t1,
         t2,
       );
+      await this._attachToProgress(progress.id, "invoice_payments", payment.id, ["payment_proof"], t1, t2);
     });
     return this.getById(id, {}, true);
   }
@@ -1657,6 +1665,7 @@ class InvoiceService extends DualDatabaseService {
    * invoice (and tax invoice) is requested if sales has not done so. Used by
    * acceptPayment and by a transfer from a credit note (paid invoice cancellation).
    * @param {Object} payment - { amount, transfer_date, payment_method }
+   * @returns {Object} the "payment accepted" progress row
    */
   async _settleAcceptedPayment(invoice, payment, note, idUser, t1, t2) {
     const accepted =
@@ -1687,7 +1696,7 @@ class InvoiceService extends DualDatabaseService {
       t1,
       t2,
     );
-    await this._addProgress(
+    const progress = await this._addProgress(
       invoice.id,
       idUser,
       "payment accepted",
@@ -1722,6 +1731,7 @@ class InvoiceService extends DualDatabaseService {
         t1,
         t2,
       );
+    return progress;
   }
 
   /**
@@ -1804,6 +1814,45 @@ class InvoiceService extends DualDatabaseService {
       t1,
       t2,
     );
+  }
+
+  /**
+   * Copies the active files a step stored on another record (payment, invoice,
+   * withholding tax receipt, cancellation) onto the step's progress row, keeping
+   * their category. The copy points at the same stored file; it keeps the
+   * history after a later re-upload replaces the originals.
+   */
+  async _attachToProgress(progressId, fileableType, fileableId, categories, t1, t2) {
+    const files = await models.db1.File.findAll({
+      where: {
+        fileable_type: fileableType,
+        fileable_id: fileableId,
+        category: categories,
+        is_active: true,
+      },
+      order: [["id", "ASC"]],
+      transaction: t1,
+    });
+    for (const file of files)
+      await mirrorCreate(
+        "File",
+        {
+          fileable_type: "invoice_verification_progress",
+          fileable_id: progressId,
+          category: file.category,
+          original_name: file.original_name,
+          indonesian_name: file.indonesian_name,
+          mandarin_name: file.mandarin_name,
+          stored_name: file.stored_name,
+          url: file.url,
+          mime_type: file.mime_type,
+          size: file.size,
+          uploaded_by: file.uploaded_by,
+          is_active: true,
+        },
+        t1,
+        t2,
+      );
   }
 
   /**
@@ -1908,7 +1957,7 @@ class InvoiceService extends DualDatabaseService {
           t1,
           t2,
         );
-      await this._addProgress(
+      const progress = await this._addProgress(
         invoice.id,
         idUser,
         invoice.tax_ppn ? "tax invoice issued" : "final invoice issued",
@@ -1916,6 +1965,14 @@ class InvoiceService extends DualDatabaseService {
           (invoice.tax_ppn
             ? `Final invoice and tax invoice ${taxInvoiceNo} issued`
             : "Final invoice issued"),
+        t1,
+        t2,
+      );
+      await this._attachToProgress(
+        progress.id,
+        "invoices",
+        invoice.id,
+        invoice.tax_ppn ? ["file_final_invoice", "tax_invoice_attachment"] : ["file_final_invoice"],
         t1,
         t2,
       );
@@ -2206,13 +2263,21 @@ class InvoiceService extends DualDatabaseService {
         t2,
       );
       await mirrorUpdate("Invoice", invoice.id, { status: "cancellation requested" }, t1, t2);
-      await this._addProgress(
+      const progress = await this._addProgress(
         invoice.id,
         idUser,
         "cancellation requested",
         `${data.type === "convert" ? "Conversion to 50%" : "Cancellation"} requested${
           cancelDebitNote ? " with the debit note" : ""
         }: ${reason}`,
+        t1,
+        t2,
+      );
+      await this._attachToProgress(
+        progress.id,
+        "invoice_cancellations",
+        cancellation.id,
+        ["cancellation_attachment"],
         t1,
         t2,
       );
@@ -2573,11 +2638,19 @@ class InvoiceService extends DualDatabaseService {
         t2,
       );
       await this._settleWithholdingTaxes(invoice, taxes, tax, "verification", t1, t2);
-      await this._addProgress(
+      const progress = await this._addProgress(
         invoice.id,
         idUser,
         "wht uploaded",
         data.note || `${whtSources[tax.tax_type].label} withholding tax receipt uploaded`,
+        t1,
+        t2,
+      );
+      await this._attachToProgress(
+        progress.id,
+        "invoice_withholding_taxes",
+        tax.id,
+        ["withholding_tax_receipt"],
         t1,
         t2,
       );

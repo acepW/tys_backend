@@ -57,7 +57,7 @@ class CreditNoteService {
     if (cents(amount) > remaining)
       fail(`The amount cannot be more than the invoice's remaining ${fromCents(remaining)}`);
     const payment = { amount, transfer_date: date, payment_method: "credit note" };
-    await invoiceService._settleAcceptedPayment(invoice, payment, note, idUser, t1, t2);
+    const progress = await invoiceService._settleAcceptedPayment(invoice, payment, note, idUser, t1, t2);
     const row = await mirrorCreate(
       "InvoicePayment",
       {
@@ -76,6 +76,7 @@ class CreditNoteService {
       t2,
     );
     await syncFiles("invoice_payments", row.id, "payment_proof", proof, idUser, t1, t2);
+    await invoiceService._attachToProgress(progress.id, "invoice_payments", row.id, ["payment_proof"], t1, t2);
     await this._addAllocation(
       creditNote,
       { type, target_type: "invoice", id_invoice: invoice.id, id_invoice_payment: row.id, amount, date, note },
