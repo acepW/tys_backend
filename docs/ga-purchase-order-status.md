@@ -11,7 +11,8 @@ Semua endpoint berawalan `/api/ga-purchase-orders`. Setiap aksi memakai `PATCH` 
 | `request spv/manager fat`   | Menunggu approval Internal FAT SPV/Manager                                                | Approve / Reject (FAT)                     |
 | `request cashier`           | Menunggu kasir melakukan pembayaran                                                       | Approve + form pembayaran / Reject (Kasir) |
 | `request receiving`         | Menunggu GA Staff memproses setiap item (realisasi, penerimaan, return, refund)           | Lihat [Aksi per item](#aksi-per-item)      |
-| `finished`                  | Selesai, semua item `accepted` atau `refunded`                                            | Tidak ada                                  |
+| `request realization`       | **Hanya GA PO Maintenance & Facility** (sejak 2026-12-01): menunggu GA Staff mengisi purchase realization setiap item. Tidak ada penerimaan barang | Simpan purchase realization per item       |
+| `finished`                  | Selesai, semua item `accepted` atau `refunded` (Maintenance & Facility: semua item sudah punya realization) | Simpan purchase realization tetap bisa     |
 | `rejected ga manager`       | Ditolak HRGA SPV/Manager                                                                  | Tidak ada                                  |
 | `rejected director`         | Ditolak Direktur                                                                          | Tidak ada                                  |
 | `rejected spv/manager fat`  | Ditolak FAT                                                                               | Tidak ada                                  |
@@ -27,6 +28,20 @@ Status `rejected ...` dan `finished` adalah status akhir. Status `return request
 request ga manager → request director → request spv/manager fat → request cashier
   → request receiving → finished (otomatis setelah semua item accepted / refunded)
 ```
+
+### GA PO Maintenance & Facility (`order_type: "maintenance & facility"`, sejak 2026-12-01)
+
+```
+request ga manager → request director → request spv/manager fat → request cashier
+  → request realization → finished (otomatis setelah setiap item punya minimal satu purchase realization)
+```
+
+- Approval sampai kasir sama persis dengan GA PO biasa.
+- Setelah kasir approve, status menjadi `request realization`. GA Staff hanya memakai **Simpan purchase realization** (`PATCH /ga-staff/realization/:id/items/:itemId`, body sama). Realization hanya bisa diisi setelah kasir approve.
+- **Tidak ada penerimaan barang**: accept, good receipt (simpan/hapus/accept draft), return, refund, dan approval refund ditolak 409 `A maintenance & facility order has no goods receiving; only purchase realizations are saved`. `receiving_status` item tetap `pending` dan tidak dipakai; item dianggap selesai kalau `realizations[]` tidak kosong.
+- Item Maintenance & Facility **tidak pernah masuk inventory**.
+- Setelah `finished`, realization tetap bisa ditambah, sama seperti GA PO biasa.
+- Frontend memisahkan tampilan berdasarkan `order_type` (filter list `?order_type=`).
 
 ## Total order
 

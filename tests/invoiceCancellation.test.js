@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const invoiceService = require("../src/services/invoice/invoice.service");
 const debitNoteService = require("../src/services/debitNote/debitNote.service");
-const fileService = require("../src/services/file.service");
+const { mockFiles, progressFiles } = require("./helpers/fileStore");
 const taxService = require("../src/services/masterTax/tax.service");
 const APPROVAL_TARGETS = require("../src/services/approvalFlow/approvalTargets");
 const { models, db1 } = require("../src/models");
@@ -64,7 +64,7 @@ function mockDb(t, tables) {
     commit: async function () { this.finished = "commit"; },
     rollback: async function () { this.finished = "rollback"; },
   }));
-  patch(fileService, "syncFiles", async (type, id, files, opts) => state.files.push({ type, id, category: opts.category }));
+  mockFiles(patch, state);
   patch(invoiceService, "getById", async (id) => state.Invoice.find((row) => row.id == id));
   patch(taxService, "getActiveRates", async () => ({ PPN: 11, PPH_23: 2, PP_20: 0.5, PPH_4_AYAT_2: 10 }));
   return state;
@@ -143,6 +143,8 @@ test("sales requests a conversion; AR & AP, SPV and the director approve it in t
     ["convert", "requested", false, 5]);
   assert.deepEqual(state.files, [{ type: "invoice_cancellations", id: 1, category: "cancellation_attachment" }]);
   assert.equal(state.InvoiceVerificationProgress[0].note, "Conversion to 50% requested: Klien minta konversi");
+  assert.deepEqual(progressFiles(state, state.InvoiceVerificationProgress[0].id),
+    [["cancellation_attachment", "/files/a.png"]]);
 
   await invoiceService.approveCancellation(1, null, 7, false);
   assert.deepEqual([state.Invoice[0].status, state.InvoiceCancellation[0].status, state.InvoiceCancellation[0].id_user_review],
@@ -159,11 +161,16 @@ test("sales requests a conversion; AR & AP, SPV and the director approve it in t
   assert.deepEqual([state.InvoiceCancellation[0].status, state.InvoiceCancellation[0].id_user_approve,
     state.InvoiceCancellation[0].id_invoice_new], ["approved", 9, created.id]);
   // 1000001 x 50% rounds to 500001; PPN 11% and PPh 23 2% are recalculated.
+  // The new number takes the month and year of the conversion.
+  const now = new Date();
+  const roman = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"][now.getMonth()];
   assert.deepEqual(
     [created.invoice_no, created.status, created.is_final, created.tax_invoice_status, created.sub_total,
       created.ppn, created.pph, created.total, created.id_invoice_converted_from, created.id_contract_payment,
       created.tax_ppn, created.tax_pph_23],
-    ["002/INV/TYS/XI/2026", "waiting for payment", false, "none", 500001, 55000, 10000, 545001, 1, 7, true, true]);
+    [`002/INV/TYS/${roman}/${now.getFullYear()}`, "pending", false, "none", 500001, 55000, 10000, 545001, 1, 7, true, true]);
+  // A draft: SPV FAT Internal approves it later (decision 63).
+  assert.equal(created.id_user_approve, undefined);
   // Same 30 days until due as the cancelled invoice.
   assert.equal(new Date(created.due_date) - new Date(created.date), 30 * 24 * 60 * 60 * 1000);
   // Service lines at 50%, the rounding difference on the last line.
@@ -174,6 +181,17 @@ test("sales requests a conversion; AR & AP, SPV and the director approve it in t
     [1, "cancellation requested"], [1, "cancellation reviewed"], [1, "cancellation verified"],
     [created.id, "created"], [1, "converted"]]);
   assert.equal(state.InvoiceVerificationProgress.at(-1).note, `OK; Converted to 50%, replaced by invoice ${created.invoice_no}`);
+
+  // AR & AP may edit the draft without touching the 50% sub total, then it
+  // goes through the usual submit and SPV approval to waiting for payment.
+  await invoiceService.updateDraft(created.id, { tax_pph_23: false }, false);
+  assert.deepEqual([created.sub_total, created.ppn, created.pph, created.total], [500001, 55000, 0, 555001]);
+  await invoiceService.submitInvoice(created.id, null, 7, false);
+  assert.equal(created.status, "on verification");
+  await invoiceService.approveInvoice(created.id, null, 8, false);
+  assert.deepEqual([created.status, created.id_user_approve], ["waiting for payment", 8]);
+  assert.deepEqual(state.InvoiceVerificationProgress.filter((row) => row.id_invoice === created.id).map((row) => row.status),
+    ["created", "submitted", "approved"]);
 });
 
 test("a full cancel approved by the director cancels the invoice without creating one", async (t) => {

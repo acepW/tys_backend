@@ -22,6 +22,9 @@
     "db:sync-leave-request-fields": "node scripts/sync-leave-request-fields.js",
     "db:sync-recruitment": "node scripts/sync-recruitment-models.js",
     "db:sync-recruitment-interview": "node scripts/sync-recruitment-interview.js",
+    "db:sync-recruitment-offering": "node scripts/sync-recruitment-offering.js",
+    "db:sync-procurement-maintenance": "node scripts/sync-procurement-maintenance.js",
+    "db:sync-user-employee": "node scripts/sync-user-employee.js",
     "db:sync-payment-request-type": "node scripts/sync-payment-request-type.js",
     "db:setup-approval-flows": "node scripts/setup-approval-flows.js",
     "start": "nodemon server.js"

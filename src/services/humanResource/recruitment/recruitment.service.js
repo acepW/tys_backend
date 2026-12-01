@@ -1,3 +1,4 @@
+const { Op } = require("sequelize");
 const {
   models,
   fail,
@@ -9,12 +10,26 @@ const {
 } = require("../../procurement/shared");
 const { RecruitmentDocumentService, check, revisionValue } = require("./recruitmentDocument.service");
 const reportItemService = require("./reportItem.service");
+const meetingRoomService = require("../../meetingRoom.service");
 const {
   INTERVIEW_METHODS,
   ATTENDANCES,
   HR_RECOMMENDATIONS,
 } = require("../../../models/humanResource/recruitment/recruitmentHrInterview.model");
-const { USER_DECISIONS } = require("../../../models/humanResource/recruitment/recruitmentUserInterview.model");
+const {
+  USER_DECISIONS,
+  CANDIDATE_LEVELS,
+} = require("../../../models/humanResource/recruitment/recruitmentUserInterview.model");
+const {
+  TECHNICAL_REQUIREMENT_RESULTS,
+  REQUIREMENT_RESULTS,
+  TEST_RESULTS,
+  CASE_ASSESSMENTS,
+} = require("../../../models/humanResource/recruitment/recruitmentUserInterviewer.model");
+const {
+  OFFERING_STATUSES,
+  FINAL_OFFERING_STATUSES,
+} = require("../../../models/humanResource/recruitment/recruitmentOffering.model");
 const approvalAccess = require("../../approvalFlow/approvalAccess.service");
 const org = require("../../orgHierarchy");
 const {
@@ -52,9 +67,12 @@ const STAGES = {
       label: "an HR interview that recommended the candidate",
     },
   },
+  // No approval since 2026-12-01 (R15): an issued offering stays the candidate's,
+  // also once the candidate rejected it (R18).
   offering: {
     modelName: "RecruitmentOffering",
     as: "offerings",
+    active: ["issued", "pending", "approve"],
     previous: {
       stage: "user interview",
       where: { status: "completed", result: "accepted" },
@@ -64,7 +82,11 @@ const STAGES = {
   contract: {
     modelName: "RecruitmentContract",
     as: "contracts",
-    previous: { stage: "offering", where: { status: "approve" }, label: "an approved offering letter" },
+    previous: {
+      stage: "offering",
+      where: { offering_status: "accepted by candidate" },
+      label: "an offering letter accepted by the candidate",
+    },
   },
 };
 const activeOf = (rule) => rule.active || activeStatuses;
@@ -457,6 +479,10 @@ const candidate = new RecruitmentDocumentService({
     checkLicense(data, existing);
     return data;
   },
+  // Candidate Database: the latest offering letter's status (R20).
+  decorate(row) {
+    return { ...row, offering_status: row.offerings?.[0]?.offering_status ?? null };
+  },
   // Keeps the candidate name copied on every step in line with the candidate.
   async afterSave(doc, input, userId, t1, t2, existing) {
     if (!existing || doc.name === existing.name) return;
@@ -480,6 +506,12 @@ candidate.setHiringStatus = async function setHiringStatus(id, hiringStatus, use
   return this.getById(id);
 };
 
+const meetingRoomInclude = () => ({
+  model: models.db1.MeetingRoom,
+  as: "room",
+  attributes: ["id", "name", "location", "capacity", "is_active"],
+});
+
 // Candidate data shown on the interview forms (Bagian 1 Recruitment Request and
 // Bagian 2 Candidate Information).
 const candidateDetail = () => {
@@ -502,9 +534,31 @@ const candidateDetail = () => {
   };
 };
 
+// Rich text (HTML) from the editor: kept as sent, the frontend sanitizes it when
+// shown (R6). Empty when it has no text once the tags are removed.
+function richText(body, key, { required = false } = {}) {
+  const raw = body?.[key];
+  if (raw !== undefined && raw !== null && typeof raw !== "string") fail(`${key} must be a string`);
+  const html = typeof raw === "string" ? raw.trim() : "";
+  const visible = html.replace(/<[^>]*>/g, " ").replace(/&nbsp;|&#160;/gi, " ").trim();
+  if (!visible) {
+    if (required) fail(`${key} is required`);
+    return null;
+  }
+  return html;
+}
+
+// Plain text from the body; empty → null.
+const plainText = (body, key) => {
+  const value = body?.[key];
+  if (value === undefined || value === null) return null;
+  return String(value).trim() || null;
+};
+
 // Schedule of an interview (H12): date, time and method; an offline one needs a
-// room, an online one a link (the other is cleared). values: the fields after the
-// save (sent over stored).
+// room from the meeting room master (R2), an online one a link (the other is
+// cleared). The room's name is copied to meeting_room. values: the fields after
+// the save (sent over stored).
 async function checkSchedule(data, existing, t1) {
   const value = (key) => (data[key] !== undefined ? data[key] : existing?.[key]);
   for (const key of ["interview_date", "interview_time", "method"])
@@ -514,10 +568,18 @@ async function checkSchedule(data, existing, t1) {
   if (data.method !== undefined) check.oneOf(data, "method", INTERVIEW_METHODS);
   const method = value("method");
   if (method === "offline") {
-    if (!String(value("meeting_room") ?? "").trim()) fail("meeting_room is required for an offline interview");
+    const roomId = value("id_meeting_room");
+    if (roomId == null || roomId === "") fail("id_meeting_room is required for an offline interview");
+    // Checked when the room or the method is set; a room deactivated later stays.
+    if (!existing || data.id_meeting_room !== undefined || data.method !== undefined) {
+      const room = await meetingRoomService.findActive(roomId, t1);
+      data.id_meeting_room = room.id;
+      data.meeting_room = room.name;
+    }
     data.meeting_link = null;
   } else if (method === "online") {
     if (!String(value("meeting_link") ?? "").trim()) fail("meeting_link is required for an online interview");
+    data.id_meeting_room = null;
     data.meeting_room = null;
   }
   if (data.id_user_interviewer !== undefined) {
@@ -538,8 +600,9 @@ const hrInterview = new RecruitmentDocumentService({
   module: "hr interview",
   modelName: "RecruitmentHrInterview",
   label: "HR interview",
-  // work_system and salary stay optional for the offering defaults (H15).
-  fields: ["interview_date", "interview_time", "method", "meeting_room", "meeting_link", "id_user_interviewer",
+  // work_system and salary stay optional for the offering defaults (H15). The room
+  // is id_meeting_room since 2026-12-01; meeting_room is its copied name.
+  fields: ["interview_date", "interview_time", "method", "id_meeting_room", "meeting_link", "id_user_interviewer",
     "work_system", "salary"],
   createOnly: ["id_recruitment_candidate"],
   fileableType: "recruitment_hr_interviews",
@@ -552,6 +615,7 @@ const hrInterview = new RecruitmentDocumentService({
       candidateDetail(),
       { model: db.User, as: "interviewer", attributes: ["id", "name", "email"] },
       { model: db.User, as: "user_result", attributes: ["id", "name"] },
+      meetingRoomInclude(),
       {
         model: db.RecruitmentPsychotest,
         as: "psychotests",
@@ -588,15 +652,18 @@ const hrInterview = new RecruitmentDocumentService({
 
 /**
  * HR fills the result of a scheduled HR interview (bagian 3, POV): the attendance;
- * when the candidate came, the psychotests, the report scores, the description and
- * the recommendation. No show → candidate "hr interview no show"; recommended →
- * "user interview" (H4); not recommended → "hr interview rejected". Filled once.
- * @param {Object} body - { attendance, psychotests: [{ tool_name, description, files_result }], scores: [{ id_report_item, score }], description, recommendation }
+ * when the candidate came, the psychotests, the report scores, the description,
+ * the strengths and weaknesses (rich text, R4) and the recommendation. No show →
+ * candidate "hr interview no show"; recommended → "user interview" (H4); not
+ * recommended → "hr interview rejected". Filled once.
+ * @param {Object} body - { attendance, psychotests: [{ tool_name, description, files_result }], scores: [{ id_report_item, score }], description, strengths, weaknesses, recommendation }
  */
 hrInterview.submitResult = async function submitResult(id, body, userId, isDoubleDatabase = true) {
   check.oneOf(body, "attendance", ATTENDANCES);
   const attended = body.attendance === "attended";
   if (attended) check.oneOf(body, "recommendation", HR_RECOMMENDATIONS);
+  const strengths = attended ? richText(body, "strengths", { required: true }) : null;
+  const weaknesses = attended ? richText(body, "weaknesses", { required: true }) : null;
   const psychotests = attended ? body.psychotests ?? [] : [];
   if (!Array.isArray(psychotests)) fail("psychotests must be an array");
   psychotests.forEach((row, index) => {
@@ -608,7 +675,7 @@ hrInterview.submitResult = async function submitResult(id, body, userId, isDoubl
     const doc = await this.lock(id, t1);
     if (doc.status !== "scheduled")
       fail(`The result can only be filled once, while the interview is scheduled, not ${doc.status}`, 409);
-    const scores = attended ? await reportItemService.buildScores(body.scores, t1) : [];
+    const scores = attended ? await reportItemService.buildScores(body.scores, t1, { interviewType: "hr" }) : [];
     const description = String(body.description ?? "").trim() || null;
     await mirrorUpdate(
       "RecruitmentHrInterview",
@@ -617,6 +684,8 @@ hrInterview.submitResult = async function submitResult(id, body, userId, isDoubl
         attendance: body.attendance,
         recommendation: attended ? body.recommendation : null,
         description,
+        strengths,
+        weaknesses,
         status: attended ? "completed" : "no show",
         id_user_result: userId,
         result_at: new Date(),
@@ -665,7 +734,8 @@ const addDays = (date, days) => {
   value.setUTCDate(value.getUTCDate() + days);
   return value.toISOString().slice(0, 10);
 };
-const INTERVIEWER_FIELDS = ["interview_date", "interview_time", "method", "meeting_room", "meeting_link"];
+// The room is id_meeting_room since 2026-12-01; meeting_room is its copied name.
+const INTERVIEWER_FIELDS = ["interview_date", "interview_time", "method", "id_meeting_room", "meeting_link"];
 const isEnforced = () => process.env.APPROVAL_ENFORCE === "true";
 
 // Interviewers from the body, checked: a user once, each with a full schedule
@@ -763,10 +833,18 @@ const interviewersInclude = () => {
     include: [
       { model: db.User, as: "user", attributes: ["id", "name", "email"] },
       { model: db.User, as: "user_attendance", attributes: ["id", "name"] },
+      meetingRoomInclude(),
       { model: db.RecruitmentInterviewScore, as: "scores", separate: true, order: [["sort_order", "ASC"], ["id", "ASC"]] },
     ],
   };
 };
+
+// Header of the user report (R9): set by HR when scheduling, for every interviewer.
+function checkUserInterviewHeader(data, existing) {
+  if (!existing || data.candidate_level !== undefined) check.oneOf(data, "candidate_level", CANDIDATE_LEVELS);
+  for (const key of ["mandarin_required", "leadership_required"])
+    if ((!existing || data[key] !== undefined) && typeof data[key] !== "boolean") fail(`${key} must be true or false`);
+}
 
 // Latest HR interview that recommended the candidate: Bagian 2 of the user
 // interview (psychotests and HR report).
@@ -796,8 +874,10 @@ const userInterview = new RecruitmentDocumentService({
   modelName: "RecruitmentUserInterview",
   label: "User interview",
   // The interviewers come in the body as `interviewers`; the recommended salary,
-  // benefit and start date stay optional for the offering defaults (H15).
-  fields: ["interviewers", "recommended_salary", "recommended_benefit", "active_work_date"],
+  // benefit and start date stay optional for the offering defaults (H15). The
+  // header of the user report (level, Mandarin, leadership) since 2026-12-01 (R9).
+  fields: ["interviewers", "candidate_level", "mandarin_required", "leadership_required",
+    "recommended_salary", "recommended_benefit", "active_work_date"],
   createOnly: ["id_recruitment_candidate"],
   editableStatuses: ["scheduled"],
   initialStatus: () => "scheduled",
@@ -811,6 +891,7 @@ const userInterview = new RecruitmentDocumentService({
       const { candidate: row } = await enterStage("user interview", data.id_recruitment_candidate, t1);
       data.candidate_name = row.name;
     }
+    checkUserInterviewHeader(data, existing);
     check.amount(data, "recommended_salary");
     check.date(data, "active_work_date");
     // Checked before anything is saved; stored by afterSave once the id is known.
@@ -911,11 +992,65 @@ userInterview.setAttendance = async function setAttendance(id, idInterviewer, at
 };
 
 /**
+ * The parts of the user report that are not rated on the master items (Laporan
+ * Interview User, R10), checked with the first decision. Always required: the
+ * recap of the main technical competence, the strengths and weaknesses (Kekuatan
+ * utama, Gap / risiko, R5) and the reason of the decision. When the interview
+ * requires Mandarin: both test results and both Mandarin recaps; when it requires
+ * leadership: the leadership recap. The notes and the case study are optional.
+ * The report date is the day it is filled.
+ */
+function buildUserReport(body, doc) {
+  const mandarin = doc.mandarin_required === true;
+  const leadership = doc.leadership_required === true;
+  const choice = (key, values, requiredBecause) => {
+    const value = body[key] === "" || body[key] === undefined ? null : body[key];
+    if (value === null) {
+      if (requiredBecause) fail(`${key} is required${requiredBecause === true ? "" : ` when ${requiredBecause}`}`);
+      return null;
+    }
+    if (!values.includes(value)) fail(`${key} must be one of: ${values.join(", ")}`);
+    return value;
+  };
+  const whenMandarin = mandarin && "Mandarin is required";
+  const whenLeadership = leadership && "leadership is required";
+  const assessments = body.case_assessments ?? [];
+  if (!Array.isArray(assessments)) fail("case_assessments must be an array");
+  for (const value of assessments)
+    if (!CASE_ASSESSMENTS.includes(value)) fail(`case_assessments may only contain: ${CASE_ASSESSMENTS.join(", ")}`);
+  check.amount(body, "recommended_salary");
+  const reason = plainText(body, "decision_reason");
+  if (!reason) fail("decision_reason is required");
+  return {
+    core_competency_note: plainText(body, "core_competency_note"),
+    mandarin_test_context: plainText(body, "mandarin_test_context"),
+    mandarin_speaking_test: choice("mandarin_speaking_test", TEST_RESULTS, whenMandarin),
+    mandarin_reading_test: choice("mandarin_reading_test", TEST_RESULTS, whenMandarin),
+    leadership_note: plainText(body, "leadership_note"),
+    case_title: plainText(body, "case_title"),
+    case_task: plainText(body, "case_task"),
+    case_assessments: assessments.length ? CASE_ASSESSMENTS.filter((value) => assessments.includes(value)) : null,
+    case_result: plainText(body, "case_result"),
+    technical_requirement: choice("technical_requirement", TECHNICAL_REQUIREMENT_RESULTS, true),
+    mandarin_speaking_requirement: choice("mandarin_speaking_requirement", REQUIREMENT_RESULTS, whenMandarin),
+    mandarin_reading_requirement: choice("mandarin_reading_requirement", REQUIREMENT_RESULTS, whenMandarin),
+    leadership_requirement: choice("leadership_requirement", REQUIREMENT_RESULTS, whenLeadership),
+    strengths: richText(body, "strengths", { required: true }),
+    weaknesses: richText(body, "weaknesses", { required: true }),
+    decision_reason: reason,
+    recommended_salary: body.recommended_salary == null || body.recommended_salary === "" ? null : Number(body.recommended_salary),
+    report_date: today(),
+  };
+}
+
+/**
  * The interviewer fills the report and the decision (accepted / considered / not
- * accepted) once HR recorded them as attended. While the candidate's result is
- * considered, an interviewer who considered may change to accepted or not
- * accepted (H6); the report stays as first filled.
- * @param {Object} body - { decision, scores: [{ id_report_item, score }], description }
+ * accepted; Direkomendasikan / Dipertimbangkan / Tidak direkomendasikan in the
+ * user report, R11) once HR recorded them as attended. While the candidate's
+ * result is considered, an interviewer who considered may change to accepted or
+ * not accepted (H6), with a new reason and recommended salary if sent; the report
+ * stays as first filled.
+ * @param {Object} body - { decision, scores: [{ id_report_item, score }], description, ...buildUserReport fields }
  */
 userInterview.submitDecision = async function submitDecision(id, idInterviewer, body, userId, isDoubleDatabase = true) {
   check.oneOf(body, "decision", USER_DECISIONS);
@@ -929,20 +1064,34 @@ userInterview.submitDecision = async function submitDecision(id, idInterviewer, 
     }
     if (row.attendance !== "attended") fail("HR must record the candidate as attended first", 409);
     const description = body.description === undefined ? undefined : String(body.description ?? "").trim() || null;
+    let report;
     if (!row.decision) {
       if (doc.status !== "scheduled") fail(`The user interview is ${doc.status}`, 409);
-      const scores = await reportItemService.buildScores(body.scores, t1);
+      report = buildUserReport(body, doc);
+      const scores = await reportItemService.buildScores(body.scores, t1, {
+        interviewType: "user",
+        mandarin: doc.mandarin_required === true,
+        leadership: doc.leadership_required === true,
+      });
       for (const score of scores)
         await mirrorCreate("RecruitmentInterviewScore", { ...score, interview_type: "user", id_interview: row.id }, t1, t2);
     } else {
       const reconsidering = row.decision === "considered" && doc.status === "completed" && doc.result === "considered";
       if (!reconsidering) fail("The decision can only change while the candidate is considered", 409);
       if (body.decision === "considered") fail("The decision is already considered", 409);
+      check.amount(body, "recommended_salary");
+      const reason = plainText(body, "decision_reason");
+      report = {
+        ...(reason && { decision_reason: reason }),
+        ...(body.recommended_salary != null && body.recommended_salary !== "" && {
+          recommended_salary: Number(body.recommended_salary),
+        }),
+      };
     }
     await mirrorUpdate(
       "RecruitmentUserInterviewer",
       row.id,
-      { decision: body.decision, decided_at: new Date(), ...(description !== undefined && { description }) },
+      { decision: body.decision, decided_at: new Date(), ...(description !== undefined && { description }), ...report },
       t1,
       t2,
     );
@@ -995,6 +1144,50 @@ userInterview.mine = async function mine(userId, { pending = false } = {}) {
     .filter((row) => !pending || row.needs_report || row.needs_final_decision || row.waits_for_attendance);
 };
 
+// Interviewers of a user interview, newest decision first.
+async function decidedInterviewers(idUserInterview, where = {}) {
+  const rows = await models.db1.RecruitmentUserInterviewer.findAll({
+    where: { id_recruitment_user_interview: idUserInterview, is_active: true, ...where },
+    include: [{ model: models.db1.User, as: "user", attributes: ["id", "name"] }],
+    order: [["decided_at", "DESC"], ["id", "DESC"]],
+  });
+  const time = (row) => (row.decided_at ? new Date(row.decided_at).getTime() : 0);
+  return rows.map((row) => (row.toJSON ? row.toJSON() : row)).sort((a, b) => time(b) - time(a) || b.id - a.id);
+}
+
+// Salary an accepting interviewer recommended (R14), newest first; before
+// 2026-12-01 the user interview's own recommendation.
+async function recommendedSalary(userInterview) {
+  const rows = await decidedInterviewers(userInterview.id, { decision: "accepted" });
+  const row = rows.find((item) => item.recommended_salary != null);
+  return row?.recommended_salary ?? userInterview.recommended_salary ?? null;
+}
+
+// PIC HR and PIC User of an offering (R13): the interviewer of the latest HR
+// interview that recommended the candidate, and the users who interviewed the
+// candidate at the latest accepted user interview.
+async function offeringPics(idCandidate) {
+  const hr = await recommendingHrInterview(idCandidate);
+  const user = await models.db1.RecruitmentUserInterview.findOne({
+    where: { id_recruitment_candidate: idCandidate, is_active: true, status: "completed", result: "accepted" },
+    order: [["id", "DESC"]],
+  });
+  const interviewers = user ? await decidedInterviewers(user.id, { attendance: "attended" }) : [];
+  return {
+    pic_hr: hr ? hr.interviewer ?? { id: hr.id_user_interviewer, name: null } : null,
+    pic_user: interviewers
+      .sort((a, b) => a.id - b.id)
+      .map((row) => ({ id: row.id_user, name: row.user?.name ?? null, position_name: row.position_name ?? null })),
+  };
+}
+
+// Offering status → candidate hiring status (R16).
+const OFFERING_HIRING_STATUS = {
+  "rejected by candidate": "rejected by candidate",
+  negotiation: "negotiation",
+  "accepted by candidate": "work contract",
+};
+
 const offering = new RecruitmentDocumentService({
   module: "offering",
   modelName: "RecruitmentOffering",
@@ -1006,16 +1199,30 @@ const offering = new RecruitmentDocumentService({
   createOnly: ["id_recruitment_candidate"],
   fileableType: "recruitment_offerings",
   fileCategories: ["files_offering_letter", "files_ktp", "files_npwp"],
-  includes: () => [candidateInclude(), department()],
+  // Bagian 1 (company, department, division, level, position) comes with the candidate.
+  includes: () => [
+    candidateDetail(),
+    department(),
+    { model: models.db1.User, as: "user_offering_status", attributes: ["id", "name"] },
+  ],
+  // No approval since 2026-12-01 (R15): issued, then the candidate's answer.
+  initialStatus: () => "issued",
+  editableStatuses: ["issued"],
+  // Editable while the candidate has not answered or negotiates.
+  checkEdit(existing) {
+    if (FINAL_OFFERING_STATUSES.includes(existing.offering_status))
+      fail(`The offering letter cannot be edited once it is ${existing.offering_status}`, 409);
+  },
   async prepare(data, existing, t1) {
     if (!existing) {
       const { candidate: row, previous } = await enterStage("offering", data.id_recruitment_candidate, t1);
       data.candidate_name = row.name;
       data.job_title ??= row.job_title;
       data.id_department ??= row.id_department;
+      for (const key of ["birth_place", "birth_date", "address"]) data[key] ??= row[key] ?? null;
       data.offering_date ??= today();
       data.effective_date ??= previous.active_work_date;
-      data.salary ??= previous.recommended_salary;
+      data.salary ??= await recommendedSalary(previous);
       data.benefit ??= previous.recommended_benefit;
     }
     if (!existing || data.effective_date !== undefined) check.required(data, "effective_date");
@@ -1024,7 +1231,47 @@ const offering = new RecruitmentDocumentService({
     check.amount(data, "salary");
     return data;
   },
+  async decorate(row, isDetail) {
+    if (!isDetail) return row;
+    return { ...row, ...(await offeringPics(row.id_recruitment_candidate)) };
+  },
 });
+
+/**
+ * HR records the candidate's answer to an issued offering letter (R15):
+ * rejected by candidate / negotiation / accepted by candidate, with an optional
+ * note. From no answer or negotiation it may go to any; rejected and accepted are
+ * final. Sets the candidate's hiring status (R16).
+ */
+offering.setStatus = async function setStatus(id, offeringStatus, userId, note, isDoubleDatabase = true) {
+  check.oneOf({ offering_status: offeringStatus }, "offering_status", OFFERING_STATUSES);
+  await withTransactions(isDoubleDatabase, async (t1, t2) => {
+    const doc = await this.lock(id, t1);
+    if (doc.status !== "issued")
+      fail(`The offering status can only be set on an issued offering letter, not ${doc.status}`, 409);
+    if (FINAL_OFFERING_STATUSES.includes(doc.offering_status))
+      fail(`The offering letter is already ${doc.offering_status}`, 409);
+    if (doc.offering_status === offeringStatus) fail(`The offering letter is already ${offeringStatus}`, 409);
+    await mirrorUpdate(
+      "RecruitmentOffering",
+      doc.id,
+      { offering_status: offeringStatus, offering_status_at: new Date(), id_user_offering_status: userId },
+      t1,
+      t2,
+    );
+    const text = note?.toString().trim() || null;
+    await this.addProgress(doc.id, userId, `offering ${offeringStatus}`, text, t1, t2);
+    await setCandidateHiringStatus(
+      doc.id_recruitment_candidate,
+      OFFERING_HIRING_STATUS[offeringStatus],
+      userId,
+      [`Offering letter ${offeringStatus}`, text].filter(Boolean).join(": "),
+      t1,
+      t2,
+    );
+  });
+  return this.getById(id);
+};
 
 const contract = new RecruitmentDocumentService({
   module: "contract",
@@ -1056,6 +1303,145 @@ const contract = new RecruitmentDocumentService({
 });
 
 const services = { request, candidate, hrInterview, userInterview, offering, contract };
+
+const plainRow = (row) => (row?.toJSON ? row.toJSON() : row);
+// Latest row (highest id) per candidate.
+const latestPerCandidate = (rows) => {
+  const map = new Map();
+  for (const row of rows) {
+    const current = map.get(row.id_recruitment_candidate);
+    if (!current || row.id > current.id) map.set(row.id_recruitment_candidate, row);
+  }
+  return map;
+};
+
+/**
+ * Interview Summary (docs/recruitment-offering-requirement.md bagian 4, R19): one
+ * row per active candidate with at least one HR interview, newest candidate first:
+ * the recruitment request (target hiring date, hiring status), the strengths and
+ * weaknesses of the latest completed HR interview, those of each interviewer of
+ * the latest user interview, the CV and application form, the HR interview to open
+ * its report, the candidate's hiring status and the latest offering status.
+ * Filters: id_recruitment_request, id_position, hiring_status, offering_status,
+ * search (candidate name); paged with page and limit.
+ */
+async function interviewSummary(query = {}) {
+  const db = models.db1;
+  const withHr = await db.RecruitmentHrInterview.findAll({
+    where: { is_active: true },
+    attributes: ["id", "id_recruitment_candidate"],
+  });
+  const candidateIds = [...new Set(withHr.map((row) => row.id_recruitment_candidate))];
+  const where = { id: candidateIds, is_active: true };
+  for (const key of ["id_recruitment_request", "id_position"]) if (query[key]) where[key] = Number(query[key]);
+  if (query.hiring_status) where.hiring_status = query.hiring_status;
+  if (query.search) where.name = { [Op.like]: `%${query.search}%` };
+  const candidates = candidateIds.length
+    ? (await db.RecruitmentCandidate.findAll({
+        where,
+        attributes: ["id", "id_recruitment_request", "name", "job_title", "id_position", "id_department", "hiring_status", "createdAt"],
+        include: [
+          position(),
+          department(),
+          ...["files_cv", "files_application_form"].map((as) => ({ model: db.File, as, required: false, where: { is_active: true } })),
+        ],
+        order: [["createdAt", "DESC"], ["id", "DESC"]],
+      })).map(plainRow)
+    : [];
+  const ids = candidates.map((row) => row.id);
+  const requestIds = [...new Set(candidates.map((row) => row.id_recruitment_request).filter(Boolean))];
+  const [requests, hrInterviews, userInterviews, offerings] = ids.length
+    ? await Promise.all([
+        requestIds.length
+          ? db.RecruitmentRequest.findAll({
+              where: { id: requestIds },
+              attributes: ["id", "request_no", "hiring_deadline", "hiring_status"],
+            })
+          : [],
+        db.RecruitmentHrInterview.findAll({
+          where: { id_recruitment_candidate: ids, is_active: true, status: "completed" },
+          include: [{ model: db.User, as: "interviewer", attributes: ["id", "name"] }],
+        }),
+        db.RecruitmentUserInterview.findAll({ where: { id_recruitment_candidate: ids, is_active: true } }),
+        db.RecruitmentOffering.findAll({ where: { id_recruitment_candidate: ids, is_active: true } }),
+      ])
+    : [[], [], [], []];
+  const requestById = new Map(requests.map(plainRow).map((row) => [row.id, row]));
+  const hrByCandidate = latestPerCandidate(hrInterviews.map(plainRow));
+  const userByCandidate = latestPerCandidate(userInterviews.map(plainRow));
+  const offeringByCandidate = latestPerCandidate(offerings.map(plainRow));
+  const latestUserIds = [...userByCandidate.values()].map((row) => row.id);
+  const interviewers = latestUserIds.length
+    ? (await db.RecruitmentUserInterviewer.findAll({
+        where: { id_recruitment_user_interview: latestUserIds, is_active: true },
+        include: [{ model: db.User, as: "user", attributes: ["id", "name"] }],
+      })).map(plainRow)
+    : [];
+
+  let rows = candidates.map((row) => {
+    const request = requestById.get(row.id_recruitment_request) ?? null;
+    const hr = hrByCandidate.get(row.id) ?? null;
+    const user = userByCandidate.get(row.id) ?? null;
+    const offer = offeringByCandidate.get(row.id) ?? null;
+    return {
+      id_recruitment_candidate: row.id,
+      candidate_name: row.name,
+      job_title: row.job_title,
+      position: row.position ?? null,
+      department: row.department ?? null,
+      recruitment_request: request && {
+        id: request.id,
+        request_no: request.request_no,
+        hiring_deadline: request.hiring_deadline,
+        hiring_status: request.hiring_status,
+      },
+      hr_interview: hr && {
+        id: hr.id,
+        recommendation: hr.recommendation,
+        interviewer: hr.interviewer ?? null,
+        strengths: hr.strengths ?? null,
+        weaknesses: hr.weaknesses ?? null,
+      },
+      user_interview: user && {
+        id: user.id,
+        status: user.status,
+        result: user.result ?? null,
+        interviewers: interviewers
+          .filter((item) => item.id_recruitment_user_interview === user.id)
+          .sort((a, b) => a.id - b.id)
+          .map((item) => ({
+            id: item.id,
+            id_user: item.id_user,
+            name: item.user?.name ?? null,
+            position_name: item.position_name ?? null,
+            attendance: item.attendance ?? null,
+            decision: item.decision ?? null,
+            strengths: item.strengths ?? null,
+            weaknesses: item.weaknesses ?? null,
+          })),
+      },
+      files_cv: row.files_cv ?? [],
+      files_application_form: row.files_application_form ?? [],
+      hiring_status: row.hiring_status,
+      offering: offer && { id: offer.id, status: offer.status, offering_status: offer.offering_status ?? null },
+      offering_status: offer?.offering_status ?? null,
+    };
+  });
+  if (query.offering_status) rows = rows.filter((row) => row.offering_status === query.offering_status);
+  const page = Number(query.page) || null;
+  const limit = Number(query.limit) || null;
+  if (!page || !limit) return rows.map((row, index) => ({ no: index + 1, ...row }));
+  const offset = (page - 1) * limit;
+  return {
+    data: rows.slice(offset, offset + limit).map((row, index) => ({ no: offset + index + 1, ...row })),
+    pagination: {
+      total_data: rows.length,
+      total_page: Math.ceil(rows.length / limit),
+      current_page: page,
+      per_page: limit,
+    },
+  };
+}
 
 // Active candidates that may enter `stage` now, for the candidate dropdown of
 // each step form. Each row carries previous_step: the approved document of the
@@ -1103,5 +1489,6 @@ module.exports = {
   enterStage,
   isHrDivision,
   setCandidateHiringStatus,
+  interviewSummary,
   CANDIDATE_HIRING_STATUSES,
 };

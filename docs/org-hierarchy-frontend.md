@@ -58,7 +58,7 @@ Pilihan dari dropdown berantai selalu lolos validasi. Kalau tetap ditolak, tampi
 | 404 | Id tidak ada | `Position not found` |
 | 409 | Id yang baru dipilih sudah nonaktif | `Division 3 is inactive` |
 
-Berlaku di `POST/PUT /api/users`, create/update employee, dan create/update recruitment request. Kandidat recruitment tetap menyalin department/divisi/posisi dari request-nya.
+Berlaku di `POST/PUT /api/users` (sejak 2026-12-01 user dibuat dari employee: aturan ini dicek pada penempatan employee, lihat [user-employee-link.md](user-employee-link.md)), create/update employee, dan create/update recruitment request. Kandidat recruitment tetap menyalin department/divisi/posisi dari request-nya.
 
 ## Form master
 

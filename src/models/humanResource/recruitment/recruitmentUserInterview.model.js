@@ -12,6 +12,8 @@ const { approvalColumns, candidateColumns, associate, tableOptions } = require("
 // before; the migration moved them to the new columns and an interviewer row.
 const USER_INTERVIEW_STATUSES = ["scheduled", "no show", "completed", "pending", "approve", "reject"];
 const USER_DECISIONS = ["accepted", "considered", "not accepted"];
+// Header of the "Laporan Interview User" (since 2026-12-01, R9): Level Junior / Senior.
+const CANDIDATE_LEVELS = ["junior", "senior"];
 
 module.exports = (sequelize) => {
   const RecruitmentUserInterview = sequelize.define(
@@ -19,6 +21,18 @@ module.exports = (sequelize) => {
     {
       id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
       ...candidateColumns(),
+      // Set by HR when scheduling (R9), for every interviewer; null before 2026-12-01.
+      candidate_level: { type: DataTypes.ENUM(...CANDIDATE_LEVELS), allowNull: true, comment: "Level: Junior / Senior" },
+      mandarin_required: {
+        type: DataTypes.BOOLEAN,
+        allowNull: true,
+        comment: "Persyaratan Mandarin: Wajib; the Mandarin items and recap are then required",
+      },
+      leadership_required: {
+        type: DataTypes.BOOLEAN,
+        allowNull: true,
+        comment: "Leadership: Wajib; the leadership items and recap are then required",
+      },
       result: {
         type: DataTypes.ENUM(...USER_DECISIONS),
         allowNull: true,
@@ -59,3 +73,4 @@ module.exports = (sequelize) => {
 
 module.exports.USER_INTERVIEW_STATUSES = USER_INTERVIEW_STATUSES;
 module.exports.USER_DECISIONS = USER_DECISIONS;
+module.exports.CANDIDATE_LEVELS = CANDIDATE_LEVELS;

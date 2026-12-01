@@ -10,6 +10,28 @@ module.exports = (sequelize) => {
         autoIncrement: true,
         comment: "Primary key for Users",
       },
+      // Since 2026-12-01 a user is made from an employee: its name, company and
+      // placement follow the employee (docs/user-employee-link.md). Null for users
+      // not linked yet.
+      id_employee: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        unique: true,
+        references: {
+          model: "employees",
+          key: "id",
+        },
+        comment: "Employee of the user; one user per employee",
+      },
+      id_company: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        references: {
+          model: "companies",
+          key: "id",
+        },
+        comment: "Company, from the employee",
+      },
       // Empty for a user with a global position (Direktur, ...), like id_department.
       id_division: {
         type: DataTypes.INTEGER,
@@ -57,10 +79,11 @@ module.exports = (sequelize) => {
         allowNull: false,
         comment: "Users password",
       },
+      // No longer used since 2026-12-01 (access follows the position); kept for old rows.
       role: {
         type: DataTypes.STRING(200),
-        allowNull: false,
-        comment: "Users role",
+        allowNull: true,
+        comment: "Users role (no longer used)",
       },
       is_active: {
         type: DataTypes.BOOLEAN,
@@ -128,6 +151,18 @@ module.exports = (sequelize) => {
       as: "position",
       onDelete: "RESTRICT",
       onUpdate: "CASCADE",
+    });
+
+    // The employee the user was made from, and its company (2026-12-01).
+    Users.belongsTo(models.Employee, {
+      foreignKey: "id_employee",
+      as: "employee",
+      constraints: false,
+    });
+    Users.belongsTo(models.Company, {
+      foreignKey: "id_company",
+      as: "company",
+      constraints: false,
     });
 
     //Users has many Service Pricing

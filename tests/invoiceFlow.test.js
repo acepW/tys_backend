@@ -6,6 +6,7 @@ const taxService = require("../src/services/masterTax/tax.service");
 const approvalAccess = require("../src/services/approvalFlow/approvalAccess.service");
 const APPROVAL_TARGETS = require("../src/services/approvalFlow/approvalTargets");
 const { models, db1 } = require("../src/models");
+const { mockFiles, progressFiles } = require("./helpers/fileStore");
 
 const proof = [{ original_name: "proof.pdf", stored_name: "a.pdf", url: "/files/a.pdf", mime_type: "application/pdf", size: 1 }];
 
@@ -26,7 +27,8 @@ function mockDb(t, { invoice, payments = [], withholdingTaxes = [] }) {
     [InvoicePayment, "sum"], [InvoicePayment, "findOne"], [InvoicePayment, "create"],
     [InvoicePayment, "update"], [InvoiceVerificationProgress, "create"],
     [InvoiceWithholdingTax, "create"], [InvoiceWithholdingTax, "findAll"], [InvoiceWithholdingTax, "update"],
-    [fileService, "syncFiles"], [invoiceService, "getById"], [taxService, "getActiveRates"],
+    [fileService, "syncFiles"], [models.db1.File, "findAll"], [models.db1.File, "create"],
+    [invoiceService, "getById"], [taxService, "getActiveRates"],
   ].map(([target, key]) => [target, key, target[key]]);
   t.after(() => { for (const [target, key, value] of originals) target[key] = value; });
 
@@ -69,7 +71,7 @@ function mockDb(t, { invoice, payments = [], withholdingTaxes = [] }) {
     state.progress.push(row);
     return row;
   };
-  fileService.syncFiles = async (type, id, files, opts) => state.files.push({ type, id, category: opts.category });
+  mockFiles((target, key, value) => { target[key] = value; }, state);
   invoiceService.getById = async () => state.invoice;
   taxService.getActiveRates = async () => ({ PPN: 11, PPH_23: 2, PP_20: 0.5, PPH_4_AYAT_2: 10 });
   return state;
@@ -104,6 +106,7 @@ test("sales uploads a payment proof for verification", async (t) => {
   );
   assert.deepEqual(state.files, [{ type: "invoice_payments", id: 1, category: "payment_proof" }]);
   assert.equal(state.progress[0].status, "payment uploaded");
+  assert.deepEqual(progressFiles(state, state.progress[0].id), [["payment_proof", "/files/a.pdf"]]);
 });
 
 test("payment proof upload validates its input before touching the invoice", async (t) => {
@@ -192,7 +195,7 @@ test("sales requests the tax invoice once, only for an approved invoice with PPN
 test("AR & AP uploads the final invoice with the tax invoice only after they are requested", async (t) => {
   const state = mockDb(t, { invoice: ppnInvoice() });
   const data = { file_final_invoice: proof, tax_invoice_no: "010.000-26.00000001",
-    tax_invoice_date: "2026-10-30", tax_invoice_attachment: proof };
+    tax_invoice_date: "2026-10-30", tax_invoice_attachment: [{ ...proof[0], url: "/files/faktur.pdf" }] };
   await assert.rejects(invoiceService.uploadTaxInvoice(1, data, 7, false), fails(409, /after they are requested/));
   state.invoice.tax_invoice_status = "requested";
   for (const files of [undefined, [], "/files/invoice/final-1.pdf"])
@@ -212,6 +215,9 @@ test("AR & AP uploads the final invoice with the tax invoice only after they are
     { type: "invoices", id: 1, category: "tax_invoice_attachment" },
   ]);
   assert.equal(state.progress[0].status, "tax invoice issued");
+  // The progress keeps a copy of both files.
+  assert.deepEqual(progressFiles(state, state.progress[0].id),
+    [["file_final_invoice", "/files/a.pdf"], ["tax_invoice_attachment", "/files/faktur.pdf"]]);
   await assert.rejects(invoiceService.uploadTaxInvoice(1, data, 7, false), fails(409, /already been issued/));
 });
 
@@ -515,7 +521,14 @@ test("sales uploads a receipt, AR & AP rejects it with screenshots, then accepts
   assert.deepEqual([rejected.status, rejected.note], ["wht rejected", "PPh 23: NPWP pemotong salah"]);
   assert.deepEqual(state.files.at(-1), { type: "invoice_verification_progress", id: rejected.id, category: "wht_reject_attachment" });
 
-  await invoiceService.uploadWithholdingTax(1, 51, receipt, 7, false);
+  const corrected = [{ ...proof[0], url: "/files/bukti-potong-2.pdf" }];
+  await invoiceService.uploadWithholdingTax(1, 51, { ...receipt, withholding_tax_receipt: corrected }, 7, false);
+  // Each upload keeps its own receipt on its progress, though the re-upload
+  // replaced the receipt itself; the rejection keeps its screenshots.
+  const [firstUpload, , reUpload] = state.progress;
+  assert.deepEqual(progressFiles(state, firstUpload.id), [["withholding_tax_receipt", "/files/a.pdf"]]);
+  assert.deepEqual(progressFiles(state, rejected.id), [["wht_reject_attachment", "/files/a.pdf"]]);
+  assert.deepEqual(progressFiles(state, reUpload.id), [["withholding_tax_receipt", "/files/bukti-potong-2.pdf"]]);
   await invoiceService.acceptWithholdingTax(1, 51, acceptBody, 9, false);
   assert.equal(state.invoice.status, "paid & clear");
   assert.deepEqual(
@@ -533,9 +546,12 @@ test("rejecting a receipt needs the full checklist with a note on each unchecked
     withholdingTaxes: [{ id: 51, id_invoice: 1, tax_type: "pph_23", status: "verification" }],
   });
   const { dpp: _dpp, ...withoutDpp } = checklist;
+  // The 10 items sent before 2026-12-01 are no longer enough.
+  const { facility_type: _f, pph_type: _p, tax_object_code: _c, tax_object: _o, ...tenItems } = checklist;
   for (const [list, message] of [
     [undefined, /checklist must be an object/],
     [withoutDpp, /checklist must contain every item \(missing: dpp\)/],
+    [tenItems, /checklist must contain every item \(missing: facility_type, pph_type, tax_object_code, tax_object\)/],
     [{ ...checklist, dpp: { note: "x" } }, /checklist\.dpp\.checked must be a boolean/],
     [{ ...checklist, dpp: { checked: false, note: 5 } }, /checklist\.dpp\.note must be a string/],
     [{ ...checklist, dpp: { checked: false, note: " " } }, /checklist\.dpp\.note is required when the item is not checked/],
@@ -556,6 +572,8 @@ test("accepting a receipt needs every checklist item and a valid receipt number,
     [{ ...acceptBody, checklist: undefined }, /checklist must be an object/],
     [{ ...acceptBody, checklist: { ...checklist, rate: "yes" } }, /checklist\.rate\.checked must be a boolean/],
     [{ ...acceptBody, checklist: { ...checklist, dpp: { checked: false }, rate: false } }, /unchecked: dpp, rate/],
+    [{ ...acceptBody, checklist: { ...checklist, pph_type: false, tax_object_code: { checked: false } } },
+      /unchecked: pph_type, tax_object_code/],
     [{ ...acceptBody, receipt_no: " " }, /receipt_no is required/],
     [{ ...acceptBody, tax_period: "2026-11" }, /tax_period must use MM-YYYY format/],
     [{ ...acceptBody, tax_period: "13-2026" }, /tax_period must use MM-YYYY format/],

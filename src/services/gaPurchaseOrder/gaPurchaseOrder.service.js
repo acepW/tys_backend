@@ -11,6 +11,13 @@ const {
   documentNumbers,
 } = require("../procurement/shared");
 const inventoryService = require("../inventory/inventory.service");
+const { orderTypeOf } = require("../procurement/maintenanceFacility");
+
+// Maintenance & Facility orders (docs/procurement-maintenance-facility.md): after
+// the cashier they wait for purchase realizations only, with no goods receiving,
+// and finish once every item has one. They never reach inventory.
+const MAINTENANCE_FACILITY = "maintenance & facility";
+const REALIZATION_STATUS = "request realization";
 
 const taxFlags = ["tax_ppn", "tax_pph_23", "tax_pp_20", "tax_pph_4_ayat_2"];
 const taxAmounts = ["ppn", "pph", "pp_20", "pph_4_ayat_2"];
@@ -137,7 +144,8 @@ async function findPage(model, options, page, limit) {
 }
 
 function buildItem(source, input, orderId) {
-  const quantity = Number(source.quantity);
+  // Maintenance (non item) and facility jobs have no quantity: priced as one.
+  const quantity = source.quantity == null ? 1 : Number(source.quantity);
   const unitPrice = Number(input.estimated_unit_price ?? 0);
   const estimatedTotal = Number(
     input.estimated_total_price ?? quantity * unitPrice,
@@ -188,6 +196,10 @@ function buildItem(source, input, orderId) {
     procurement_type: source.procurement_type,
     item_category: source.item_category,
     asset_category: source.asset_category,
+    maintenance_item_type: source.maintenance_item_type ?? null,
+    maintenance_type: source.maintenance_type ?? null,
+    location: source.location ?? null,
+    id_inventory: source.id_inventory ?? null,
     average_usage: input.average_usage ?? null,
     remarks: input.remarks ?? source.remarks,
     product_link: input.product_link ?? null,
@@ -242,6 +254,12 @@ class GaPurchaseOrderService {
         model: db.MasterItem,
         as: "master_item",
         attributes: ["id", "item_code", "item_name"],
+      },
+      // Maintenance item: the inventory row being maintained.
+      {
+        model: db.Inventory,
+        as: "inventory",
+        attributes: ["id", "product_code", "item_name", "serial_number", "id_inventory_location", "id_company"],
       },
       ...itemFileCategories.map(activeFiles),
       {
@@ -451,7 +469,9 @@ class GaPurchaseOrderService {
     return item;
   }
 
-  async syncItems(orderId, companyId, items, userId, t1, t2) {
+  // orderType: every item must be of the order's type; Maintenance & Facility
+  // items never share an order with other items (P3).
+  async syncItems(orderId, companyId, items, userId, t1, t2, orderType = "general") {
     const existing = await models.db1.GaPurchaseOrderItem.findAll({
       where: { id_ga_purchase_order: orderId },
       transaction: t1,
@@ -466,6 +486,10 @@ class GaPurchaseOrderService {
         fail("Order item source IDs must be unique positive integers");
       seen.add(sourceId);
       const source = await this.sourceItem(sourceId, companyId, orderId, t1);
+      if (orderTypeOf(source) !== orderType)
+        fail(
+          `Purchase request item ${sourceId} is ${orderTypeOf(source) === MAINTENANCE_FACILITY ? "a maintenance & facility item" : "not a maintenance & facility item"}; maintenance & facility items cannot be mixed with other items in one GA purchase order`,
+        );
       if (
         input.id_purchase_request != null &&
         Number(input.id_purchase_request) !== Number(source.id_purchase_request)
@@ -587,6 +611,8 @@ class GaPurchaseOrderService {
         Number(data.id_company) !== Number(companyId)
       )
         fail("id_company does not match source items");
+      // The first item sets the order type; the others must match it.
+      const orderType = orderTypeOf(first);
       const order = await mirrorCreate(
         "GaPurchaseOrder",
         {
@@ -597,11 +623,12 @@ class GaPurchaseOrderService {
           planned_purchase_date: data.planned_purchase_date || null,
           remarks: data.remarks || null,
           status: "request ga manager",
+          order_type: orderType,
         },
         t1,
         t2,
       );
-      await this.syncItems(order.id, companyId, items, userId, t1, t2);
+      await this.syncItems(order.id, companyId, items, userId, t1, t2, orderType);
       await this.updateTotals(order.id, t1, t2);
       await syncFiles(
         "ga_purchase_orders",
@@ -644,7 +671,7 @@ class GaPurchaseOrderService {
         if (data[key] !== undefined) updateData[key] = data[key];
       await mirrorUpdate("GaPurchaseOrder", id, updateData, t1, t2);
       if (items !== undefined) {
-        await this.syncItems(id, order.id_company, items, userId, t1, t2);
+        await this.syncItems(id, order.id_company, items, userId, t1, t2, order.order_type || "general");
         await this.updateTotals(id, t1, t2);
       }
       await syncFiles(
@@ -708,6 +735,13 @@ class GaPurchaseOrderService {
         fail(`Action ${action} is not allowed from ${order.status}`, 409);
       const progressStatus = `${order.status.startsWith("return") ? "return " : ""}${progressStatuses[action]}`;
       const updateData = { status: nextStatus };
+      // A paid Maintenance & Facility order waits for purchase realizations only (P8).
+      if (
+        action === "approve_cashier" &&
+        order.status === "request cashier" &&
+        order.order_type === MAINTENANCE_FACILITY
+      )
+        updateData.status = REALIZATION_STATUS;
 
       if (action === "approve_cashier" && order.status === "request cashier") {
         const amount = Number(data.payment_amount);
@@ -747,9 +781,16 @@ class GaPurchaseOrderService {
 
   // Locks the order and loads one of its items whose receiving_status is in statuses.
   // allowFinished also accepts a finished order (realizations added after a refund).
-  async receivingItem(id, itemId, t1, statuses, allowFinished = false) {
+  // A Maintenance & Facility order has no goods receiving: only realizations
+  // (forRealization) are allowed, once the cashier has paid it.
+  async receivingItem(id, itemId, t1, statuses, allowFinished = false, forRealization = false) {
     const order = await this.lockOrder(id, t1);
-    if (
+    if (order.order_type === MAINTENANCE_FACILITY) {
+      if (!forRealization)
+        fail("A maintenance & facility order has no goods receiving; only purchase realizations are saved", 409);
+      if (order.status !== REALIZATION_STATUS && order.status !== "finished")
+        fail("Purchase realizations can only be saved once the cashier has paid the order", 409);
+    } else if (
       order.status !== "request receiving" &&
       !(allowFinished && order.status === "finished")
     )
@@ -781,7 +822,7 @@ class GaPurchaseOrderService {
       "purchase_realization_amount",
     );
     await withTransactions(isDoubleDatabase, async (t1, t2) => {
-      const item = await this.receivingItem(id, itemId, t1, null, true);
+      const item = await this.receivingItem(id, itemId, t1, null, true, true);
       const realization = await mirrorCreate(
         "GaPurchaseOrderItemRealization",
         {
@@ -813,8 +854,30 @@ class GaPurchaseOrderService {
         t1,
         t2,
       );
+      await this.finishIfRealized(id, userId, t1, t2);
     });
     return this.getById(id);
+  }
+
+  // A Maintenance & Facility order finishes once every item has at least one
+  // purchase realization (P8); the order row is already locked by the caller.
+  async finishIfRealized(id, userId, t1, t2) {
+    const order = await models.db1.GaPurchaseOrder.findByPk(id, { transaction: t1 });
+    if (order?.order_type !== MAINTENANCE_FACILITY || order.status !== REALIZATION_STATUS) return;
+    const items = await models.db1.GaPurchaseOrderItem.findAll({
+      where: { id_ga_purchase_order: id },
+      attributes: ["id"],
+      transaction: t1,
+    });
+    for (const item of items) {
+      const realizations = await models.db1.GaPurchaseOrderItemRealization.count({
+        where: { id_ga_purchase_order_item: item.id },
+        transaction: t1,
+      });
+      if (!realizations) return;
+    }
+    await mirrorUpdate("GaPurchaseOrder", id, { status: "finished" }, t1, t2);
+    await this.addProgress(id, userId, "finished", "Every item has a purchase realization", null, t1, t2);
   }
 
   // Common goods receipt input; returns whether it uses serial numbers.

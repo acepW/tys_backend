@@ -11,15 +11,18 @@ const {
   setUserInterviewAttendance,
   submitUserInterviewDecision,
   myUserInterviews,
+  setOfferingStatus,
+  interviewSummary,
 } = require("../controllers/humanResource/recruitment.controller");
 const { authenticate } = require("../middleware/auth.middleware");
 const { requireApprover } = require("../middleware/approval.middleware");
 
 // Recruitment: requests, candidates, then per candidate HR interview -> user
-// interview -> offering letter -> employment contract. Every document but the
-// candidate is approved or rejected through its approval flow; a request goes
+// interview -> offering letter -> employment contract. The request and the
+// contract are approved or rejected through their approval flows; a request goes
 // through HR Staff, SPV HR, Manager HR and Director, and a rejection may return it
-// to an earlier stage or to the requester, who resubmits it. Candidates have no
+// to an earlier stage or to the requester, who resubmits it. Candidates,
+// interviews (since 2026-11-24) and offering letters (since 2026-12-01) have no
 // approval.
 router.get("/candidates/options", authenticate, candidateOptions);
 router.patch("/requests/hiring-status/:id", authenticate, setRequestHiringStatus);
@@ -30,6 +33,8 @@ router.patch("/hr-interviews/result/:id", authenticate, submitHrInterviewResult)
 router.get("/user-interviews/my", authenticate, myUserInterviews);
 router.patch("/user-interviews/:id/interviewers/:interviewerId/attendance", authenticate, setUserInterviewAttendance);
 router.patch("/user-interviews/:id/interviewers/:interviewerId/decision", authenticate, submitUserInterviewDecision);
+router.patch("/offerings/status/:id", authenticate, setOfferingStatus);
+router.get("/interview-summary", authenticate, interviewSummary);
 
 // Master of the interview report form (HR and user interviews)
 router.get("/report-items", authenticate, reportItems.list);

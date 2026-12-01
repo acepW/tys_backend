@@ -320,8 +320,16 @@ class EmployeeController {
         if (req.body[field] !== undefined) data[field] = req.body[field];
       }
       // Department, division and position must fit together once one of them changes.
-      if (org.changesPlacement(data, existing))
+      // An employee with a user must keep a placement a user can have (position, and
+      // department and division unless global), since the user follows it.
+      if (org.changesPlacement(data, existing)) {
         await org.assertPlacement(org.mergePlacement(data, existing), existing);
+        if (await employeeService.hasUser(existing.id))
+          await org.assertUserPlacement(org.mergePlacement(data, existing), existing).catch((error) => {
+            error.message = `The employee has a user: ${error.message}`;
+            throw error;
+          });
+      }
       applyContractReminder(data, existing);
       const relations = {};
       for (const field of relationFields) {
@@ -344,7 +352,8 @@ class EmployeeController {
     try {
       const existing = await employeeService.getById(req.params.id);
       if (!existing) return errorResponse(res, "Employee not found", 404);
-      await employeeService.update(req.params.id, { is_active: false });
+      // Its user is deactivated too (2026-12-01, U5).
+      await employeeService.deactivate(req.params.id);
       return successResponse(res, null, "Employee deactivated successfully");
     } catch (error) {
       return errorResponse(res, error.message);

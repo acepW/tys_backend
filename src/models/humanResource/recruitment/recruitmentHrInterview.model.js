@@ -22,7 +22,17 @@ module.exports = (sequelize) => {
       interview_date: { type: DataTypes.DATEONLY, allowNull: true },
       interview_time: { type: DataTypes.TIME, allowNull: true },
       method: { type: DataTypes.ENUM(...INTERVIEW_METHODS), allowNull: true, comment: "online / offline" },
-      meeting_room: { type: DataTypes.STRING(255), allowNull: true, comment: "Room of an offline interview" },
+      id_meeting_room: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        references: { model: "meeting_rooms", key: "id" },
+        comment: "Room of an offline interview, from the meeting room master (since 2026-12-01)",
+      },
+      meeting_room: {
+        type: DataTypes.STRING(255),
+        allowNull: true,
+        comment: "Name of the room when scheduled (a copy of the master's; free text before 2026-12-01)",
+      },
       meeting_link: { type: DataTypes.STRING(1000), allowNull: true, comment: "Link of an online interview" },
       id_user_interviewer: {
         type: DataTypes.INTEGER,
@@ -37,6 +47,8 @@ module.exports = (sequelize) => {
         comment: "Direkomendasikan / Tidak Direkomendasikan, when the candidate attended",
       },
       description: { type: DataTypes.TEXT, allowNull: true, comment: "Deskripsi of the report" },
+      strengths: { type: DataTypes.TEXT("long"), allowNull: true, comment: "Kelebihan (rich text HTML), when the candidate attended" },
+      weaknesses: { type: DataTypes.TEXT("long"), allowNull: true, comment: "Kekurangan (rich text HTML), when the candidate attended" },
       id_user_result: {
         type: DataTypes.INTEGER,
         allowNull: true,
@@ -65,6 +77,7 @@ module.exports = (sequelize) => {
     });
     RecruitmentHrInterview.belongsTo(models.User, { foreignKey: "id_user_interviewer", as: "interviewer" });
     RecruitmentHrInterview.belongsTo(models.User, { foreignKey: "id_user_result", as: "user_result" });
+    RecruitmentHrInterview.belongsTo(models.MeetingRoom, { foreignKey: "id_meeting_room", as: "room", constraints: false });
     RecruitmentHrInterview.hasMany(models.RecruitmentPsychotest, {
       foreignKey: "id_recruitment_hr_interview",
       as: "psychotests",

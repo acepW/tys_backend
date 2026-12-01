@@ -1,10 +1,15 @@
 const { DataTypes } = require("sequelize");
 
-// Master of the interview report form (Laporan Interview), used by both the HR and
-// the user interview (docs/recruitment-interview-requirement.md, H7). Items are
-// shown in sort_order, grouped by section, then by group when the item has one.
-// Each item is rated on REPORT_SCALE. Interviews keep a copy of the section,
-// group and item names, so a past report does not change when the master does.
+// Master of the interview report forms (Laporan Interview). Since 2026-12-01 the HR
+// and the user interview each have their own items (interview_type, R7; before,
+// one list for both, H7). Items are shown in sort_order, grouped by section, then
+// by group when the item has one. Each item is rated on REPORT_SCALE. Interviews
+// keep a copy of the section, group and item names, so a past report does not
+// change when the master does.
+// An item is required unless is_optional; an item with required_when is required
+// only when the user interview requires Mandarin or leadership (R8).
+const REPORT_INTERVIEW_TYPES = ["hr", "user"];
+const REQUIRED_WHEN = ["mandarin", "leadership"];
 const REPORT_SCALE = [
   { value: "KS", label: "Kurang Sekali" },
   { value: "K", label: "Kurang" },
@@ -18,6 +23,12 @@ module.exports = (sequelize) => {
     "RecruitmentReportItem",
     {
       id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+      interview_type: {
+        type: DataTypes.ENUM(...REPORT_INTERVIEW_TYPES),
+        allowNull: false,
+        defaultValue: "hr",
+        comment: "Form the item belongs to: hr (Laporan Interview HR) / user (Laporan Interview User)",
+      },
       section: {
         type: DataTypes.STRING(255),
         allowNull: false,
@@ -37,6 +48,11 @@ module.exports = (sequelize) => {
         defaultValue: false,
         comment: "Marked * in the client's form: may be left unrated",
       },
+      required_when: {
+        type: DataTypes.ENUM(...REQUIRED_WHEN),
+        allowNull: true,
+        comment: "Required only when the user interview requires Mandarin / leadership; null: always (unless optional)",
+      },
       sort_order: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
       is_active: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
     },
@@ -44,10 +60,12 @@ module.exports = (sequelize) => {
       tableName: "recruitment_report_items",
       timestamps: true,
       underscored: true,
-      indexes: [{ fields: ["is_active", "sort_order"] }],
+      indexes: [{ fields: ["interview_type", "is_active", "sort_order"] }],
     },
   );
   return RecruitmentReportItem;
 };
 
 module.exports.REPORT_SCALE = REPORT_SCALE;
+module.exports.REPORT_INTERVIEW_TYPES = REPORT_INTERVIEW_TYPES;
+module.exports.REQUIRED_WHEN = REQUIRED_WHEN;

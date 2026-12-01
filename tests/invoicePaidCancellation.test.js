@@ -8,7 +8,7 @@ const invoiceService = require("../src/services/invoice/invoice.service");
 const paymentRequestService = require("../src/services/paymentRequest/paymentRequest.service");
 const creditNoteService = require("../src/services/creditNote/creditNote.service");
 const debitNoteService = require("../src/services/debitNote/debitNote.service");
-const fileService = require("../src/services/file.service");
+const { mockFiles, progressFiles } = require("./helpers/fileStore");
 const APPROVAL_TARGETS = require("../src/services/approvalFlow/approvalTargets");
 const { models, db1 } = require("../src/models");
 
@@ -73,7 +73,7 @@ function mockDb(t, tables) {
     commit: async function () { this.finished = "commit"; },
     rollback: async function () { this.finished = "rollback"; },
   }));
-  patch(fileService, "syncFiles", async (type, id, files, opts) => state.files.push({ type, id, category: opts.category }));
+  mockFiles(patch, state);
   patch(service, "getById", async (id) => state.InvoicePaidCancellation.find((row) => row.id == id));
   patch(paymentRequestService, "getById", async (id) => state.PaymentRequest.find((row) => row.id == id));
   patch(creditNoteService, "getById", async (id) => state.CreditNote.find((row) => row.id == id));
@@ -153,6 +153,8 @@ test("sales requests a refund and the invoice is locked until the request ends",
   assert.equal(state.Invoice[0].status, "paid cancellation in progress");
   assert.deepEqual(state.files.map((file) => file.category), ["cancellation_attachment", "refund_letter", "tax_return_note"]);
   assert.deepEqual(progress(state), ["paid cancellation requested"]);
+  assert.deepEqual(progressFiles(state, state.InvoiceVerificationProgress[0].id),
+    [["cancellation_attachment", "/files/a.pdf"], ["refund_letter", "/files/a.pdf"]]);
 
   // The invoice cannot be cancelled twice, and its tax invoice cannot be uploaded meanwhile.
   await assert.rejects(service.request(1, request(), 7, false), fails(409, /paid cancellation in progress/));
@@ -377,7 +379,7 @@ const allocation = (type, id, amount) => ({ type, id, amount, payment_proof: pro
 test("AR & AP opens credit notes, pays outstanding documents and keeps the rest as a deposit", async (t) => {
   const { state, id } = await transferSetup(t);
   await service.processTransfer(id, {
-    transfer_proof: proof,
+    transfer_proof: [{ ...proof[0], url: "/files/transfer.pdf" }],
     transfer_date: "2026-11-24",
     allocations: [allocation("invoice", 2, 200000), allocation("debit_note", 21, 50000)],
   }, 15, false);
@@ -413,6 +415,12 @@ test("AR & AP opens credit notes, pays outstanding documents and keeps the rest 
   assert.equal(state.DebitNote[0].status, "cancelled");
   assert.equal(state.InvoicePaidCancellation[0].status, "completed");
   assert.match(state.InvoiceVerificationProgress.at(-1).note, /payment transferred, credit note 001\/CN.* 500000 \(deposit 300000\)/);
+  // The transfer proof goes on the completed step; the paid invoice's accepted
+  // payment step gets the proof of its allocation.
+  assert.deepEqual(progressFiles(state, state.InvoiceVerificationProgress.at(-1).id),
+    [["transfer_proof", "/files/transfer.pdf"]]);
+  const accepted = state.InvoiceVerificationProgress.find((row) => row.id_invoice === 2 && row.status === "payment accepted");
+  assert.deepEqual(progressFiles(state, accepted.id), [["payment_proof", "/files/a.pdf"]]);
 });
 
 test("an empty allocation keeps all the money as a deposit", async (t) => {

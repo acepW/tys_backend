@@ -37,7 +37,7 @@ class GaPurchaseOrderController {
   async getAll(req, res) {
     try {
       const where = {};
-      for (const key of ["id_company", "status"]) if (req.query?.[key]) where[key] = req.query[key];
+      for (const key of ["id_company", "status", "order_type"]) if (req.query?.[key]) where[key] = req.query[key];
       return successResponse(res, await service.getAll(where, Number(req.query?.page) || null, Number(req.query?.limit) || null));
     } catch (error) { return respondError(res, error); }
   }

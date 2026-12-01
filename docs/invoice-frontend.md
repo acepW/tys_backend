@@ -30,7 +30,7 @@ pending ─submit─► on verification ─approve──────────
 Pembatalan / konversi 50% (dari waiting for payment, belum ada bukti bayar dan FP belum diminta):
 
 waiting for payment ─Sales ajukan─► cancellation requested ─AR & AP approve─► cancellation reviewed ─SPV approve─► cancellation verified ─Direktur approve─► cancelled
-                                    (ditolak di tahap mana pun ─► waiting for payment)                                    (konversi: invoice baru 50% dibuat, langsung waiting for payment)
+                                    (ditolak di tahap mana pun ─► waiting for payment)                                    (konversi: invoice baru 50% dibuat sebagai pending, lalu submit AR & AP ─► on verification ─SPV approve─► waiting for payment)
 
 Pembatalan invoice yang sudah bayar / FP sudah diminta atau terbit (sejak 2026-11-24):
 
@@ -352,8 +352,9 @@ Semua field opsional. Field yang tidak dikirim tetap memakai nilai lama.
       { "id": 101, "status": "created", "note": "Invoice created from incoming payment list", "user": { "id": 7, "name": "AR AP" }, "revision_attachment": [] },
       { "id": 102, "status": "submitted", "note": "Invoice submitted", "user": { "id": 7, "name": "AR AP" }, "revision_attachment": [] },
       { "id": 103, "status": "approved", "note": "Invoice approved", "user": { "id": 8, "name": "SPV FAT" }, "revision_attachment": [] },
-      { "id": 104, "status": "payment uploaded", "note": "Termin 1", "user": { "id": 5, "name": "Sales A" }, "revision_attachment": [] },
-      { "id": 105, "status": "payment accepted", "note": "Sesuai", "user": { "id": 7, "name": "AR AP" }, "revision_attachment": [] },
+      { "id": 104, "status": "payment uploaded", "note": "Termin 1", "user": { "id": 5, "name": "Sales A" }, "revision_attachment": [],
+        "attachments": [ { "id": 140, "category": "payment_proof", "original_name": "bukti-1.pdf", "url": "/files/invoice/...", "mime_type": "application/pdf", "size": 98000 } ] },
+      { "id": 105, "status": "payment accepted", "note": "Sesuai", "user": { "id": 7, "name": "AR AP" }, "revision_attachment": [], "attachments": [] },
       { "id": 106, "status": "tax invoice requested", "note": "Tax invoice requested automatically after a payment was accepted", "user": { "id": 7, "name": "AR AP" }, "revision_attachment": [] }
     ]
   }
@@ -368,6 +369,22 @@ Catatan field:
 - `file_invoice` tidak lagi diisi, baik saat SPV approve maupun approve revisi. Field ini hanya terisi untuk invoice lama.
 - `revision_attachment` berisi bukti chat klien, hanya ada pada riwayat `revision requested`.
 - `wht_reject_attachment` berisi screenshot penolakan bukti potong, hanya ada pada riwayat `wht rejected`.
+- `attachments` (sejak 2026-12-01, hanya di detail) berisi **semua file milik satu langkah riwayat**, apa pun category-nya. Bedakan jenisnya lewat `category`. Pakai field ini untuk menampilkan file di timeline:
+
+  | Status riwayat                                              | `category` di `attachments`                                    |
+  | ----------------------------------------------------------- | -------------------------------------------------------------- |
+  | `payment uploaded`                                          | `payment_proof`                                                |
+  | `payment accepted` (pembayaran dari credit note/deposit)    | `payment_proof`                                                |
+  | `tax invoice issued` / `final invoice issued`               | `file_final_invoice`, `tax_invoice_attachment` (invoice ber-PPN) |
+  | `wht uploaded`                                              | `withholding_tax_receipt`                                      |
+  | `wht rejected`                                              | `wht_reject_attachment`                                        |
+  | `revision requested`                                        | `revision_attachment`                                          |
+  | `cancellation requested`                                    | `cancellation_attachment`                                      |
+  | `paid cancellation requested` / `paid cancellation resubmitted` | `cancellation_attachment`, `refund_letter`, `tax_return_note` |
+  | `paid cancellation rejected`                                | `paid_cancellation_reject_attachment`                          |
+  | `paid cancellation completed` (transfer)                    | `transfer_proof`                                               |
+
+  File di riwayat adalah salinan saat langkah itu terjadi. Kalau file aslinya diganti (misalnya bukti potong di-upload ulang setelah ditolak, atau Final Invoice di-upload ulang setelah revisi), file versi lama tetap ada di riwayat langkah sebelumnya. Riwayat yang dibuat sebelum 2026-12-01 tidak punya `attachments`, kecuali tiga lampiran langsung di atas (`revision_attachment`, `wht_reject_attachment`, `paid_cancellation_reject_attachment`). `revision_attachment` dan `wht_reject_attachment` tetap dikirim seperti sebelumnya. Detail paid cancellation (`progress`) juga memuat `attachments`.
 - `withholding_taxes` (hanya di detail): satu baris per jenis PPh yang wajib bukti potong. Lihat bagian 10.
 - `cancellations`, `converted_from`, dan `converted_to` (hanya di detail): riwayat pengajuan pembatalan/konversi dan invoice asal/hasil konversi. Lihat bagian 11.
 
@@ -387,7 +404,7 @@ Tombol aksi status hanya tampil kalau `is_can_approve_reject === true`:
 | `revision requested`     | **Revisi Pajak** (form bagian 9b) dan **Tolak Permintaan** (modal: alasan). Tampilkan alasan dan bukti chat dari riwayat `revision requested` terakhir |
 | `waiting for revision`   | **Approve Revisi** (modal: catatan) dan **Reject Revisi** (modal: alasan) |
 | `paid waiting wht`, `wht rejected` | **Upload Bukti Potong** pada setiap baris `withholding_taxes` yang `waiting` / `rejected`. Untuk `rejected`, tampilkan `note_reject` dan screenshot dari riwayat `wht rejected` terakhir |
-| `wht verification`       | **Terima** (modal: checklist 10 item + catatan opsional, nomor, masa pajak, tanggal) dan **Tolak** (modal: checklist 10 item + catatan per item, alasan, screenshot) pada setiap baris `withholding_taxes` yang `verification` |
+| `wht verification`       | **Terima** (modal: checklist 14 item + catatan opsional, nomor, masa pajak, tanggal) dan **Tolak** (modal: checklist 14 item + catatan per item, alasan, screenshot) pada setiap baris `withholding_taxes` yang `verification` |
 
 Tombol Faktur Pajak:
 
@@ -752,16 +769,20 @@ PATCH /api/invoices/21/withholding-taxes/51/accept
 ```json
 {
   "checklist": {
-    "recipient_npwp": { "checked": true, "note": "" },
-    "withholder_npwp": { "checked": true, "note": "" },
     "receipt_no": { "checked": true, "note": "" },
     "tax_period": { "checked": true, "note": "" },
-    "receipt_date": { "checked": true, "note": "" },
+    "recipient_npwp": { "checked": true, "note": "" },
+    "facility_type": { "checked": true, "note": "" },
+    "pph_type": { "checked": true, "note": "" },
+    "tax_object_code": { "checked": true, "note": "" },
+    "tax_object": { "checked": true, "note": "" },
     "dpp": { "checked": true, "note": "Sesuai invoice" },
     "rate": { "checked": true, "note": "" },
     "amount": { "checked": true, "note": "" },
     "reference_date": { "checked": true, "note": "" },
-    "reference_no": { "checked": true, "note": "" }
+    "reference_no": { "checked": true, "note": "" },
+    "withholder_npwp": { "checked": true, "note": "" },
+    "receipt_date": { "checked": true, "note": "" }
   },
   "receipt_no": "BP-2026-000123",
   "tax_period": "11-2026",
@@ -770,21 +791,26 @@ PATCH /api/invoices/21/withholding-taxes/51/accept
 }
 ```
 
-| Checklist key | Label di form |
-| ------------- | ------------- |
-| `recipient_npwp` | Identitas NPWP penerima penghasilan |
-| `withholder_npwp` | Identitas NPWP pemotong pajak |
-| `receipt_no` | Nomor bukti potong |
-| `tax_period` | Masa pajak bukti potong |
-| `receipt_date` | Tanggal bukti potong |
-| `dpp` | Dasar pengenaan pajak (DPP) |
-| `rate` | Tarif pajak |
-| `amount` | Nilai PPh dipotong |
-| `reference_date` | Tanggal dokumen referensi |
-| `reference_no` | Nomor dokumen referensi |
+| Checklist key       | Label di form                                       |
+| ------------------- | --------------------------------------------------- |
+| `receipt_no`        | Nomor bukti potong                                  |
+| `tax_period`        | Masa pajak bukti potong                             |
+| `recipient_npwp`    | Identitas NPWP penerima penghasilan                 |
+| `facility_type`     | Jenis fasilitas *(baru 2026-12-01)*                 |
+| `pph_type`          | Jenis PPh *(baru 2026-12-01)*                       |
+| `tax_object_code`   | Kode objek pajak *(baru 2026-12-01)*                |
+| `tax_object`        | Objek pajak *(baru 2026-12-01)*                     |
+| `dpp`               | Dasar pengenaan pajak (DPP)                         |
+| `rate`              | Tarif pajak                                         |
+| `amount`            | Nilai PPh dipotong                                  |
+| `reference_date`    | Tanggal dokumen referensi                           |
+| `reference_no`      | Nomor dokumen referensi                             |
+| `withholder_npwp`   | Identitas NPWP pemotong pajak                       |
+| `receipt_date`      | Tanggal bukti potong                                |
 
-- *(Diubah 2026-11-18.)* Setiap item checklist berbentuk `{ "checked": boolean, "note": "teks" }`. Ke-10 item wajib dikirim. ~~Setiap item hanya boolean (`"dpp": true`).~~ Format boolean lama masih diterima dan disimpan sebagai `{ "checked": true, "note": "" }`, tapi sebaiknya frontend memakai format baru.
-- **Semua 10 item wajib `checked: true`.** `note` per item opsional. Kalau ada yang tidak sesuai, tombol Terima dinonaktifkan dan AR & AP memakai Tolak.
+- *(Diubah 2026-12-01.)* Checklist sekarang **14 item** dengan urutan seperti tabel di atas, sesuai dokumen kebutuhan FAT Internal. Tampilkan checklist dengan urutan ini. ~~Sebelumnya 10 item, tanpa `facility_type`, `pph_type`, `tax_object_code`, dan `tax_object`.~~ Request yang masih mengirim 10 item ditolak `400` (`checklist must contain every item (missing: facility_type, pph_type, tax_object_code, tax_object)`). Bukti potong yang diverifikasi sebelum 2026-12-01 hanya punya 10 item di `checklist`; tampilkan 4 item baru sebagai kosong.
+- *(Diubah 2026-11-18.)* Setiap item checklist berbentuk `{ "checked": boolean, "note": "teks" }`. Ke-14 item wajib dikirim (~~ke-10~~, diubah 2026-12-01). ~~Setiap item hanya boolean (`"dpp": true`).~~ Format boolean lama masih diterima dan disimpan sebagai `{ "checked": true, "note": "" }`, tapi sebaiknya frontend memakai format baru.
+- **Semua 14 item wajib `checked: true`** (~~10 item~~, diubah 2026-12-01). `note` per item opsional. Kalau ada yang tidak sesuai, tombol Terima dinonaktifkan dan AR & AP memakai Tolak.
 - `receipt_no` wajib, `tax_period` format `MM-YYYY`, `receipt_date` tanggal valid.
 - Hasil: bukti potong menjadi `clear`. Kalau semua bukti potong sudah `clear`, invoice menjadi `paid & clear` dan datanya masuk Withholding Tax List.
 
@@ -798,16 +824,20 @@ PATCH /api/invoices/21/withholding-taxes/51/reject
 {
   "note": "NPWP pemotong tidak sesuai",
   "checklist": {
-    "recipient_npwp": { "checked": true, "note": "" },
-    "withholder_npwp": { "checked": false, "note": "NPWP pemotong beda dengan data klien" },
     "receipt_no": { "checked": true, "note": "" },
     "tax_period": { "checked": true, "note": "" },
-    "receipt_date": { "checked": true, "note": "" },
+    "recipient_npwp": { "checked": true, "note": "" },
+    "facility_type": { "checked": true, "note": "" },
+    "pph_type": { "checked": true, "note": "" },
+    "tax_object_code": { "checked": true, "note": "" },
+    "tax_object": { "checked": true, "note": "" },
     "dpp": { "checked": true, "note": "" },
     "rate": { "checked": true, "note": "" },
     "amount": { "checked": true, "note": "" },
     "reference_date": { "checked": true, "note": "" },
-    "reference_no": { "checked": true, "note": "" }
+    "reference_no": { "checked": true, "note": "" },
+    "withholder_npwp": { "checked": false, "note": "NPWP pemotong beda dengan data klien" },
+    "receipt_date": { "checked": true, "note": "" }
   },
   "wht_reject_attachment": [
     {
@@ -822,7 +852,7 @@ PATCH /api/invoices/21/withholding-taxes/51/reject
 ```
 
 - `note` dan `wht_reject_attachment` (minimal 1 screenshot) **wajib**.
-- ~~`checklist` opsional; kalau dikirim, item yang tidak `true` tersimpan sebagai `false` untuk menunjukkan apa yang salah.~~ *(Diubah 2026-11-18.)* `checklist` **wajib**, dengan ke-10 item dalam format yang sama seperti di 10b:
+- ~~`checklist` opsional; kalau dikirim, item yang tidak `true` tersimpan sebagai `false` untuk menunjukkan apa yang salah.~~ *(Diubah 2026-11-18.)* `checklist` **wajib**, dengan ke-14 item (~~ke-10~~, diubah 2026-12-01) dalam format yang sama seperti di 10b:
   - Setiap item wajib punya `checked` boolean, baik `true` maupun `false`.
   - `note` **wajib** untuk item yang `checked: false`, opsional untuk yang `true`.
   - Minimal satu item harus `checked: false`. Kalau semua sesuai, pakai Terima.
@@ -913,7 +943,7 @@ PATCH /api/invoices/cancellation-reject/21
 Saat **Direktur approve**:
 
 - Invoice ini menjadi `cancelled`.
-- **Konversi (`convert`)**: backend membuat invoice baru yang langsung `waiting for payment` (Proforma, tanpa submit/approve SPV lagi) dan masuk My Task Sales:
+- **Konversi (`convert`)**: backend membuat invoice baru berstatus **`pending`** (draft Proforma) yang masuk My Task AR & AP. Alurnya sama dengan invoice biasa: AR & AP boleh edit draft (tanggal, jatuh tempo, note, centang pajak; `sub_total` 50% tidak berubah), lalu submit → `on verification` → SPV FAT Internal approve → `waiting for payment` (`id_user_approve` diisi SPV). ~~Sebelumnya invoice baru langsung `waiting for payment` tanpa submit/approve SPV dan masuk My Task Sales.~~ Diubah 2026-12-01. Isi invoice baru:
   - `invoice_no` melanjutkan nomor terakhir company yang sama, misalnya `006/INV/TYS/XI/2026` diganti `012/INV/TYS/XI/2026`.
   - `sub_total` = 50% dari invoice lama (dibulatkan). PPN, PPh, dan `total` dihitung ulang dengan tarif aktif; centang pajak sama dengan invoice lama.
   - Rincian jasa (`invoice_services`) juga 50% per baris; selisih pembulatan masuk ke baris terakhir.
@@ -944,12 +974,12 @@ Response approve/reject adalah detail invoice yang dibatalkan. Untuk membuka inv
     "user_verify": { "id": 8, "name": "SPV FAT" },
     "user_approve": { "id": 9, "name": "Direktur" },
     "user_reject": null,
-    "invoice_new": { "id": 35, "invoice_no": "012/INV/TYS/XI/2026", "status": "waiting for payment" },
+    "invoice_new": { "id": 35, "invoice_no": "012/INV/TYS/XI/2026", "status": "pending" },
     "cancellation_attachment": [{ "original_name": "persetujuan-klien.pdf", "url": "/files/invoice/..." }]
   }
 ],
 "converted_from": null,
-"converted_to": { "id": 35, "invoice_no": "012/INV/TYS/XI/2026", "status": "waiting for payment", "sub_total": "500000", "total": "545000" }
+"converted_to": { "id": 35, "invoice_no": "012/INV/TYS/XI/2026", "status": "pending", "sub_total": "500000", "total": "545000" }
 ```
 
 | Field | Isi |
@@ -1028,7 +1058,7 @@ Pesan error ada di field `message` pada response. Error 403 dan 409 dengan pesan
 | Upload FP hanya nomor, tanggal, dan file FP                           | Wajib `file_final_invoice`; invoice menjadi Final (`is_final`, `final_at`). Invoice tanpa PPN juga diminta Final Invoice setelah bukti bayar diterima |
 | -                                                                     | Status baru `payment verification`, `payment proof rejected`, `revision requested`, `waiting for revision` |
 | `PUT /:id` (edit draft) menimpa hampir semua kolom yang dikirim, termasuk `invoice_services` | `PUT /:id` hanya mengubah `date`, `due_date`, `note`, dan 4 checkbox pajak; pajak dan `total` dihitung ulang backend (2026-11-18) |
-| Checklist bukti potong: tiap item boolean (`"dpp": true`); saat tolak opsional | Tiap item `{ "checked", "note" }`; saat tolak wajib 10 item, catatan wajib di item `false`, minimal satu `false` (2026-11-18) |
+| Checklist bukti potong: tiap item boolean (`"dpp": true`); saat tolak opsional | Tiap item `{ "checked", "note" }`; saat tolak wajib 10 item, catatan wajib di item `false`, minimal satu `false` (2026-11-18). Sejak 2026-12-01 checklist menjadi 14 item |
 | Tidak ada pembatalan invoice | `PATCH /cancellation-request/:id`, `/cancellation-approve/:id`, `/cancellation-reject/:id`: cancel atau konversi 50% lewat AR & AP, SPV, Direktur; status baru `cancellation requested` / `reviewed` / `verified`; debit note bisa ikut `cancelled` (2026-11-18) |
 | Invoice yang sudah bayar / FP terbit tidak bisa dibatalkan | Alur pembatalan invoice yang sudah bayar (2026-11-24): status `paid cancellation in progress`, `tax_invoice_status` `cancelled`, pembayaran bermetode `credit note` (`payments[].credit_note`), detail memuat `paid_cancellations`. Panduan: [invoice-cancellation-paid-frontend.md](invoice-cancellation-paid-frontend.md) |
 | Revisi hanya mengubah PPh (`tax_pph_23`, `tax_pp_20`, `tax_pph_4_ayat_2`) | Revisi mengubah semua pajak, termasuk `tax_ppn` (2026-11-18). PPN dihapus → data FP dikosongkan; PPN ditambahkan ke invoice Final → upload ulang wajib membawa FP baru |

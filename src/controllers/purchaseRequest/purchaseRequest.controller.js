@@ -1,12 +1,6 @@
 const service = require("../../services/purchaseRequest/purchaseRequest.service");
 const { successResponse, errorResponse } = require("../../utils/response");
 
-const procurementTypes = [
-  "Pengadaan Rutin",
-  "Pembaruan Stok",
-  "Pengadaan Baru",
-];
-const itemCategories = ["item", "services"];
 const editable = [
   "purchase_request_no",
   "id_company",
@@ -22,32 +16,6 @@ function pick(body) {
       .filter((key) => body[key] !== undefined)
       .map((key) => [key, body[key]]),
   );
-}
-
-function validateItems(items) {
-  if (!Array.isArray(items) || !items.length)
-    return "items must be a non-empty array";
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    if (!item || typeof item !== "object" || Array.isArray(item))
-      return `items[${i}] must be an object`;
-    const masterId = Number(item.id_master_item);
-    if (!Number.isInteger(masterId) || masterId <= 0)
-      return `items[${i}].id_master_item is required`;
-    if (item.model_number != null && typeof item.model_number !== "string")
-      return `items[${i}].model_number must be a string`;
-    if (!item.quantity_unit?.trim())
-      return `items[${i}].quantity_unit is required`;
-    if (!Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0)
-      return `items[${i}].quantity must be positive`;
-    if (!procurementTypes.includes(item.procurement_type))
-      return `items[${i}].procurement_type is invalid`;
-    if (!itemCategories.includes(item.item_category))
-      return `items[${i}].item_category must be item or services`;
-    if (item.files_product !== undefined && !Array.isArray(item.files_product))
-      return `items[${i}].files_product must be an array`;
-  }
-  return null;
 }
 
 function respondError(res, error) {
@@ -105,7 +73,7 @@ class PurchaseRequestController {
     try {
       return successResponse(
         res,
-        await service.getToProcessGaOrder(req.query?.id_company),
+        await service.getToProcessGaOrder(req.query?.id_company, req.query?.order_type),
       );
     } catch (error) {
       return respondError(res, error);
@@ -127,7 +95,8 @@ class PurchaseRequestController {
           400,
         );
       }
-      const invalid = validateItems(body.items);
+      // Item rules depend on the category (Maintenance & Facility, 2026-12-01).
+      const invalid = service.validateItems(body.items, data.purchase_request_category);
       if (invalid) return errorResponse(res, invalid, 400);
       data.id_department ??= req.user.id_department ?? null;
       data.id_division ??= req.user.id_division ?? null;
@@ -150,10 +119,7 @@ class PurchaseRequestController {
   async update(req, res) {
     try {
       const body = req.body || {};
-      if (body.items !== undefined) {
-        const invalid = validateItems(body.items);
-        if (invalid) return errorResponse(res, invalid, 400);
-      }
+      // The service checks the items against the category after the edit (400).
       return successResponse(
         res,
         await service.update(

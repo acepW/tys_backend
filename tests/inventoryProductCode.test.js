@@ -27,15 +27,14 @@ function mockStore(t, inventories = []) {
       store.masterLocks.push(options.lock);
       return store.masters.find((master) => master.id === Number(id)) || null;
     }],
-    [db.Inventory, "findOne", async ({ where, order }) => {
-      if (where.product_code) {
-        store.codeQueries.push({ where, order });
-        const prefix = where.product_code[Op.like].slice(0, -1);
-        const codes = store.inventories.map((inv) => inv.product_code).filter((code) => code?.startsWith(prefix));
-        codes.sort((a, b) => b.length - a.length || (a < b ? 1 : -1));
-        return codes.length ? { product_code: codes[0] } : null;
-      }
-      return store.inventories.find((inv) => where[Op.and].every((cond) => matches(inv, cond))) || null;
+    [db.Inventory, "findOne", async ({ where }) =>
+      store.inventories.find((inv) => where[Op.and].every((cond) => matches(inv, cond))) || null],
+    // Product codes of one item code (LIKE "<code>-%"), for the next number.
+    [db.Inventory, "findAll", async ({ where }) => {
+      store.codeQueries.push({ where });
+      const prefix = where.product_code[Op.like].slice(0, -1);
+      return store.inventories.filter((inv) => inv.product_code?.startsWith(prefix))
+        .map((inv) => ({ product_code: inv.product_code }));
     }],
     [db.Inventory, "update", async (data, { where }) => {
       Object.assign(store.inventories.find((inv) => inv.id === where.id), data);
@@ -58,23 +57,32 @@ const laptop = { id_master_item: 1, item_name: "Laptop", brand: "Dell", model_nu
   quantity_unit: "unit", id_company: 2, id_inventory_location: 4, received_date: "2026-11-20" };
 const add = (source) => inventoryService.addStock(source, { note: "test" }, 5, t1);
 
-test("Product codes count up per item code and pad to 5 digits", async (t) => {
+test("Product codes count up per item code and pad to 3 digits", async (t) => {
   const store = mockStore(t, [
-    { id: 1, product_code: "LTP-00009" }, { id: 2, product_code: "ATK-00042" }, { id: 3, product_code: null },
+    { id: 1, product_code: "LTP-009" }, { id: 2, product_code: "ATK-042" }, { id: 3, product_code: null },
   ]);
-  assert.equal(await inventoryService.nextProductCode(1, t1), "LTP-00010");
-  assert.equal(await inventoryService.nextProductCode(2, t1), "ATK-00043");
+  assert.equal(await inventoryService.nextProductCode(1, t1), "LTP-010");
+  assert.equal(await inventoryService.nextProductCode(2, t1), "ATK-043");
   // The master row is locked so two receipts never get the same code.
   assert.deepEqual(store.masterLocks, ["UPDATE", "UPDATE"]);
   assert.deepEqual(store.codeQueries[0].where, { product_code: { [Op.like]: "LTP-%" } });
-  // Longer codes sort first, so 100000 comes after 99999.
-  assert.equal(store.codeQueries[0].order[0][1], "DESC");
-  store.inventories.push(row({ id: 4, product_code: "LTP-99999" }));
-  assert.equal(await inventoryService.nextProductCode(1, t1), "LTP-100000");
-  store.inventories.push(row({ id: 5, product_code: "LTP-100000" }));
-  assert.equal(await inventoryService.nextProductCode(1, t1), "LTP-100001");
+  // Compared as numbers, so 1000 comes after 999.
+  store.inventories.push(row({ id: 4, product_code: "LTP-999" }));
+  assert.equal(await inventoryService.nextProductCode(1, t1), "LTP-1000");
+  store.inventories.push(row({ id: 5, product_code: "LTP-1000" }));
+  assert.equal(await inventoryService.nextProductCode(1, t1), "LTP-1001");
   store.masters = [];
   await assert.rejects(inventoryService.nextProductCode(1, t1), /Master item 1 not found/);
+});
+
+test("Codes of different widths never give the same code twice", async (t) => {
+  // A 5-digit code kept from before 2026-12-01 next to a 3-digit one: the higher
+  // number wins, whatever its width.
+  const store = mockStore(t, [{ id: 1, product_code: "LTP-00012" }, { id: 2, product_code: "LTP-013" },
+    { id: 3, product_code: "LTP-X1" }]);
+  assert.equal(await inventoryService.nextProductCode(1, t1), "LTP-014");
+  store.inventories.push(row({ id: 4, product_code: "LTP-00020" }));
+  assert.equal(await inventoryService.nextProductCode(1, t1), "LTP-021");
 });
 
 test("Each serial number becomes its own row and code; units without one share a row", async (t) => {
@@ -84,12 +92,12 @@ test("Each serial number becomes its own row and code; units without one share a
   await add({ ...laptop, serial_number: null, quantity: 3 });
   await add({ ...laptop, serial_number: "", quantity: 2 });
   assert.deepEqual(store.inventories.map((inv) => [inv.product_code, inv.serial_number, inv.quantity]),
-    [["LTP-00001", "SN-A", 1], ["LTP-00002", "SN-B", 1], ["LTP-00003", null, 5]]);
+    [["LTP-001", "SN-A", 1], ["LTP-002", "SN-B", 1], ["LTP-003", null, 5]]);
   assert.deepEqual(store.inventories.map((inv) => [inv.id_master_item, inv.model_number]),
     [[1, "Latitude 5440"], [1, "Latitude 5440"], [1, "Latitude 5440"]]);
   // A different model number is a different row.
   await add({ ...laptop, model_number: "Latitude 7440", quantity: 1 });
-  assert.equal(store.inventories[3].product_code, "LTP-00004");
+  assert.equal(store.inventories[3].product_code, "LTP-004");
 });
 
 test("Master items match by id, not by name; rows without a master never get a code", async (t) => {
@@ -101,7 +109,7 @@ test("Master items match by id, not by name; rows without a master never get a c
   await add({ ...laptop, id_master_item: null, quantity: 2 });
   await add({ ...laptop, id_master_item: null, quantity: 1 });
   assert.deepEqual(store.inventories.map((inv) => [inv.id_master_item, inv.product_code, inv.quantity]),
-    [[1, "LTP-00001", 2], [null, null, 3]]);
+    [[1, "LTP-001", 2], [null, null, 3]]);
 });
 
 test("A moved row keeps its product code at the destination", async (t) => {
@@ -132,8 +140,8 @@ test("A goods receipt with serial numbers stocks each unit as its own coded row 
   assert.deepEqual(ids, [2, 3]);
   assert.deepEqual(store.inventories.slice(1).map((inv) => [inv.product_code, inv.serial_number, inv.quantity,
     inv.model_number, inv.id_company, inv.id_inventory_location, inv.received_date]), [
-    ["LTP-00005", "SN-1", 1, "Latitude 5440", 2, 4, "2026-11-20"],
-    ["LTP-00006", "SN-2", 1, "Latitude 5440", 2, 4, "2026-11-20"],
+    ["LTP-005", "SN-1", 1, "Latitude 5440", 2, 4, "2026-11-20"],
+    ["LTP-006", "SN-2", 1, "Latitude 5440", 2, 4, "2026-11-20"],
   ]);
   assert.deepEqual(linked, [[301, 2], [302, 3]]);
   // One history per unit, all pointing at the same receipt.
@@ -144,7 +152,7 @@ test("A goods receipt with serial numbers stocks each unit as its own coded row 
   await inventoryService.addFromGaPurchaseOrderReceipt(1, 11,
     { id: 32, type: "accept", quantity_received: 3, quantity_returned: 0, goods_in_date: "2026-11-21" }, 5, t1, null);
   assert.deepEqual([store.inventories[3].product_code, store.inventories[3].serial_number, store.inventories[3].quantity],
-    ["LTP-00007", null, 3]);
+    ["LTP-007", null, 3]);
 });
 
 test("Serial numbers must be unique per master item among rows still in stock", async (t) => {

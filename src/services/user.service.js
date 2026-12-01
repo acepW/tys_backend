@@ -3,6 +3,7 @@ const positionMenuService = require("./position/positionMenu.service");
 const { models } = require("../models");
 const bcrypt = require("bcryptjs");
 const { Op } = require("sequelize");
+const { activeEmployee, userOfEmployee } = require("./userEmployee");
 
 class UserService extends DualDatabaseService {
   constructor() {
@@ -35,6 +36,19 @@ class UserService extends DualDatabaseService {
         {
           model: dbModels.Position,
           as: "position",
+          required: false,
+        },
+        // Since 2026-12-01: the employee the user follows, and its company.
+        {
+          model: dbModels.Employee,
+          as: "employee",
+          attributes: ["id", "employee_code", "full_name", "office_email", "email", "is_active"],
+          required: false,
+        },
+        {
+          model: dbModels.Company,
+          as: "company",
+          attributes: ["id", "company_name", "initial_company"],
           required: false,
         },
       ],
@@ -71,6 +85,19 @@ class UserService extends DualDatabaseService {
           as: "position",
           required: false,
         },
+        // Since 2026-12-01: the employee the user follows, and its company.
+        {
+          model: dbModels.Employee,
+          as: "employee",
+          attributes: ["id", "employee_code", "full_name", "office_email", "email", "is_active"],
+          required: false,
+        },
+        {
+          model: dbModels.Company,
+          as: "company",
+          attributes: ["id", "company_name", "initial_company"],
+          required: false,
+        },
       ],
       order: [["name", "ASC"]],
     };
@@ -103,6 +130,19 @@ class UserService extends DualDatabaseService {
         {
           model: dbModels.Position,
           as: "position",
+          required: false,
+        },
+        // Since 2026-12-01: the employee the user follows, and its company.
+        {
+          model: dbModels.Employee,
+          as: "employee",
+          attributes: ["id", "employee_code", "full_name", "office_email", "email", "is_active"],
+          required: false,
+        },
+        {
+          model: dbModels.Company,
+          as: "company",
+          attributes: ["id", "company_name", "initial_company"],
           required: false,
         },
       ],
@@ -193,6 +233,16 @@ class UserService extends DualDatabaseService {
       ? user.toJSON()
       : user;
     return userWithoutPassword;
+  }
+
+  /** An active employee a user can be made from or linked to (404 otherwise). */
+  async findEmployeeForUser(idEmployee) {
+    return activeEmployee(idEmployee);
+  }
+
+  /** The user already made from the employee, other than excludeUserId. */
+  async findUserOfEmployee(idEmployee, excludeUserId = null) {
+    return userOfEmployee(idEmployee, excludeUserId);
   }
 
   /**

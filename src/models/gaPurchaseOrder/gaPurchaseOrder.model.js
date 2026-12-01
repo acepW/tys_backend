@@ -6,6 +6,9 @@ const statuses = [
   "request spv/manager fat",
   "request cashier",
   "request receiving",
+  // Maintenance & Facility orders after the cashier: purchase realizations only,
+  // no goods receiving (2026-12-01).
+  "request realization",
   "return request ga manager",
   "return request cashier",
   "finished",
@@ -116,6 +119,12 @@ module.exports = (sequelize) => {
         type: DataTypes.ENUM(...statuses),
         allowNull: false,
         defaultValue: "request ga manager",
+      },
+      order_type: {
+        type: DataTypes.ENUM("general", "maintenance & facility"),
+        allowNull: false,
+        defaultValue: "general",
+        comment: "Set from the items on create; maintenance & facility orders have no goods receiving and never reach inventory",
       },
     },
     {

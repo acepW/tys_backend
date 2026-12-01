@@ -1,4 +1,3 @@
-const { fn, col } = require("sequelize");
 const {
   models,
   Op,
@@ -31,7 +30,9 @@ const legacyMatchFields = [
 // Every spec field copied onto a newly created row.
 const specFields = ["item_name", ...matchFields];
 
-const PRODUCT_CODE_DIGITS = 5;
+// At least 3 digits since 2026-12-01 (LTP-001; 5 before, LTP-00001; the migration
+// shortened the old codes, docs/procurement-maintenance-facility.md P1).
+const PRODUCT_CODE_DIGITS = 3;
 
 const normalize = (value) =>
   (typeof value === "string" ? value.trim() : value) || null;
@@ -174,10 +175,12 @@ class InventoryService {
     };
   }
 
-  // Next product code <item_code>-00001 for a master item: one more than the
-  // highest number already in inventory. Locking the master row serializes the
-  // codes of one item across transactions; within a transaction each created row
-  // is seen by the next lookup. Codes are never reused, since rows are kept.
+  // Next product code <item_code>-001 for a master item: one more than the
+  // highest number already in inventory. The highest is compared as a number, so
+  // codes of different widths (LTP-00012 kept from before, LTP-013) never give the
+  // same code twice. Locking the master row serializes the codes of one item
+  // across transactions; within a transaction each created row is seen by the next
+  // lookup. Codes are never reused, since rows are kept.
   async nextProductCode(masterId, t1) {
     const master = await models.db1.MasterItem.findByPk(masterId, {
       attributes: ["id", "item_code"],
@@ -185,18 +188,18 @@ class InventoryService {
       lock: t1.LOCK.UPDATE,
     });
     if (!master) fail(`Master item ${masterId} not found`, 404);
-    // Longer numbers first, so 100000 sorts after 99999.
-    const last = await models.db1.Inventory.findOne({
+    const prefix = `${master.item_code}-`;
+    const rows = await models.db1.Inventory.findAll({
       attributes: ["product_code"],
-      where: { product_code: { [Op.like]: `${master.item_code}-%` } },
-      order: [
-        [fn("CHAR_LENGTH", col("product_code")), "DESC"],
-        ["product_code", "DESC"],
-      ],
+      where: { product_code: { [Op.like]: `${prefix}%` } },
       transaction: t1,
+      raw: true,
     });
-    const next = last ? Number(last.product_code.split("-").pop()) + 1 : 1;
-    return `${master.item_code}-${String(next).padStart(PRODUCT_CODE_DIGITS, "0")}`;
+    const last = rows.reduce((highest, row) => {
+      const digits = String(row.product_code ?? "").slice(prefix.length);
+      return /^\d+$/.test(digits) ? Math.max(highest, Number(digits)) : highest;
+    }, 0);
+    return `${prefix}${String(last + 1).padStart(PRODUCT_CODE_DIGITS, "0")}`;
   }
 
   // Fails when a serial number is sent twice or is already held in stock

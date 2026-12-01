@@ -5,6 +5,11 @@ const fileService = require("../file.service");
 const { getNextDeviceUserId } = require("../../utils/deviceUserId");
 const { getNextEmployeeCode } = require("../../utils/employeeCode");
 const { syncChildRecords } = require("../../utils/transactionHelper");
+const { syncUserOfEmployee } = require("../userEmployee");
+const { withTransactions, mirrorUpdate } = require("../procurement/shared");
+
+// Employee fields its user follows (docs/user-employee-link.md, U2 and U5).
+const USER_FIELDS = ["full_name", "id_company", "id_department", "id_division", "id_position", "is_active"];
 
 class EmployeeService extends DualDatabaseService {
   constructor() {
@@ -17,6 +22,8 @@ class EmployeeService extends DualDatabaseService {
       { model: dbModels.Division, as: "division", required: false },
       { model: dbModels.Department, as: "department", required: false },
       { model: dbModels.Position, as: "position", required: false },
+      // Login account made from the employee (2026-12-01); null when it has none.
+      { model: dbModels.User, as: "user", required: false, attributes: ["id", "email", "is_active"] },
       {
         model: dbModels.EmployeeEmergencyContact,
         as: "emergency_contacts",
@@ -374,6 +381,10 @@ class EmployeeService extends DualDatabaseService {
         transaction2,
         isDoubleDatabase,
       );
+      // The employee's user follows its name, company, placement and deactivation
+      // (2026-12-01); only checked when one of them is sent.
+      if (USER_FIELDS.some((field) => employeeData[field] !== undefined))
+        await syncUserOfEmployee(id, transaction1, transaction2);
 
       await transaction1.commit();
       if (transaction2) await transaction2.commit();
@@ -385,5 +396,18 @@ class EmployeeService extends DualDatabaseService {
     }
   }
 }
+
+// Whether a user was made from the employee.
+EmployeeService.prototype.hasUser = async function hasUser(id) {
+  return Boolean(await models.db1.User.count({ where: { id_employee: id } }));
+};
+
+// Deactivates an employee and, with it, its user (U5), in one transaction.
+EmployeeService.prototype.deactivate = async function deactivate(id, isDoubleDatabase = true) {
+  await withTransactions(isDoubleDatabase, async (t1, t2) => {
+    await mirrorUpdate("Employee", id, { is_active: false }, t1, t2);
+    await syncUserOfEmployee(id, t1, t2);
+  });
+};
 
 module.exports = new EmployeeService();
