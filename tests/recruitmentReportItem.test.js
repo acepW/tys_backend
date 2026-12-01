@@ -37,8 +37,8 @@ function mockItems(t, rows) {
 }
 
 const item = (id, section, group, name, data = {}) => ({
-  id, section, group_name: group, group_description: group ? `${group} desc` : null, item_name: name,
-  item_description: null, is_optional: false, sort_order: id * 10, is_active: true, ...data,
+  id, interview_type: "hr", section, group_name: group, group_description: group ? `${group} desc` : null, item_name: name,
+  item_description: null, is_optional: false, required_when: null, sort_order: id * 10, is_active: true, ...data,
 });
 const items = () => [
   item(1, "Gaya Kerja", "Respon terhadap Lingkungan", "Adaptasi"),
@@ -64,7 +64,10 @@ test("the form groups active items by section, then group, with the KS–BS scal
       ["Hasil Interview", [["Faktor Utama", ["Motivasi"]], ["Faktor Lain", ["Kemampuan Memimpin"]]]],
     ],
   );
-  assert.deepEqual(form.sections[1].groups[0].items[0], { id: 4, name: "Produktivitas", description: "Kuantitas", is_optional: true });
+  assert.deepEqual(form.sections[1].groups[0].items[0],
+    { id: 4, name: "Produktivitas", description: "Kuantitas", is_optional: true, required_when: null });
+  assert.equal(form.interview_type, "hr");
+  assert.equal(form.options, undefined);
   assert.equal(form.sections[0].groups[0].description, "Respon terhadap Lingkungan desc");
   assert.equal((await service.list()).length, 6);
   assert.equal((await service.list({ includeInactive: true })).length, 7);
@@ -106,4 +109,60 @@ test("HR edits and deactivates an item; reactivating checks the name again", asy
   await service.update(2, { item_name: "Adaptasi" }, false); // free now that item 1 is inactive
   await assert.rejects(service.update(1, { is_active: true }, false), fails(400, /already exists/));
   await assert.rejects(service.update(99, {}, false), fails(404, /not found/));
+});
+
+// Laporan Interview User (2026-12-01, docs/recruitment-offering-requirement.md R7–R8):
+// its own items; Mandarin and leadership items are required only when the user
+// interview requires them.
+const userItems = () => [
+  ...items(),
+  item(11, "Kompetensi Inti", null, "Penguasaan teknis jabatan", { interview_type: "user", sort_order: 10 }),
+  item(12, "Uji Bahasa Mandarin", null, "Mandarin Speaking", { interview_type: "user", sort_order: 20, required_when: "mandarin" }),
+  item(13, "Leadership & Management", null, "Delegasi", { interview_type: "user", sort_order: 30, required_when: "leadership" }),
+];
+
+test("each interview type has its own form; the user form lists the choices of its other parts", async (t) => {
+  mockItems(t, userItems());
+  const form = await service.form("user");
+  assert.equal(form.interview_type, "user");
+  assert.deepEqual(form.sections.map((section) => section.name), ["Kompetensi Inti", "Uji Bahasa Mandarin", "Leadership & Management"]);
+  assert.equal(form.sections[1].groups[0].items[0].required_when, "mandarin");
+  assert.deepEqual(form.options.case_assessments, ["problem diagnosis", "risk", "solution accuracy", "communication", "priority"]);
+  assert.deepEqual(form.options.technical_requirement_results, ["meets", "needs consideration", "does not meet"]);
+  assert.equal((await service.form()).sections.length, 3); // hr by default, without the user items
+  assert.equal((await service.list({ interviewType: "user" })).length, 3);
+  assert.equal((await service.list()).length, 9);
+  await assert.rejects(service.form("director"), fails(400, /interview_type must be one of: hr, user/));
+});
+
+test("a user item is unique within its own form and may be required only for Mandarin or leadership", async (t) => {
+  const table = mockItems(t, userItems());
+  // Same section, group and name as an HR item, but on the user form.
+  const created = await service.create({ interview_type: "user", section: "Gaya Kerja", group_name: "Respon terhadap Lingkungan",
+    item_name: "Adaptasi", required_when: "leadership" }, false);
+  assert.deepEqual([created.interview_type, created.required_when], ["user", "leadership"]);
+  await assert.rejects(service.create({ interview_type: "user", section: "Kompetensi Inti", item_name: "Penguasaan teknis jabatan" }, false),
+    fails(400, /already exists/));
+  await assert.rejects(service.create({ section: "X", item_name: "Y", required_when: "english" }, false),
+    fails(400, /required_when must be one of: mandarin, leadership/));
+  await service.update(12, { required_when: null }, false);
+  assert.equal(table.find((row) => row.id === 12).required_when, null);
+  assert.equal(table.find((row) => row.id === 1).interview_type, "hr");
+});
+
+test("user scores need the Mandarin and leadership items only when the interview requires them", async (t) => {
+  mockItems(t, userItems());
+  const scores = (list) => list.map(([id, score]) => ({ id_report_item: id, score }));
+  // Neither required: only the core item; the others are stored as optional.
+  const rows = await service.buildScores(scores([[11, "B"]]), null, { interviewType: "user" });
+  assert.deepEqual(rows.map((row) => [row.item_name, row.is_optional, row.score]),
+    [["Penguasaan teknis jabatan", false, "B"], ["Mandarin Speaking", true, null], ["Delegasi", true, null]]);
+  await assert.rejects(service.buildScores(scores([[11, "B"]]), null, { interviewType: "user", mandarin: true }),
+    fails(400, /needs a score: Mandarin Speaking/));
+  await assert.rejects(service.buildScores(scores([[11, "B"], [12, "C"]]), null, { interviewType: "user", mandarin: true, leadership: true }),
+    fails(400, /needs a score: Delegasi/));
+  // An HR item is not part of the user form, and the other way round.
+  await assert.rejects(service.buildScores(scores([[11, "B"], [1, "B"]]), null, { interviewType: "user" }),
+    fails(400, /not an active report item/));
+  await assert.rejects(service.buildScores(scores([[11, "B"]]), null), fails(400, /not an active report item/));
 });

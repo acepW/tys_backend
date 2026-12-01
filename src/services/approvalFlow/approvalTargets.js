@@ -161,8 +161,9 @@ module.exports = {
   // A request (candidate request) is created at "request hr staff", or "request spv
   // hr" from the HR division; a request returned to the requester waits for them,
   // not for an approval flow. The candidate database has no approval since
-  // 2026-11-18, and the HR and user interviews since 2026-11-24 (scheduled, then
-  // their results), so none of them has a target.
+  // 2026-11-18, the HR and user interviews since 2026-11-24 (scheduled, then
+  // their results) and the offering letter since 2026-12-01 (issued, then the
+  // candidate's answer), so none of them has a target.
   "recruitment request": {
     model: "RecruitmentRequest",
     label: "Recruitment Request",
@@ -173,12 +174,6 @@ module.exports = {
       "request manager hr": "Approve / Reject Recruitment Request by Manager HR",
       "request director": "Approve / Reject Recruitment Request by Director",
     },
-  },
-  "recruitment offering": {
-    model: "RecruitmentOffering",
-    label: "Recruitment Offering Letter",
-    numberField: "candidate_name",
-    statuses: { pending: "Approve / Reject Offering Letter" },
   },
   "recruitment contract": {
     model: "RecruitmentContract",

@@ -9,6 +9,7 @@ const DivisionModel = require("./division.model");
 const DepartmentModel = require("./department/department.model");
 const PositionModel = require("./position/position.model");
 const LevelModel = require("./level.model");
+const MeetingRoomModel = require("./meetingRoom.model");
 const FlowProcessModel = require("./masterFlowProcess/flowProcess.model");
 const ClauseTemplateModel = require("./masterClause/clauseTemplate.model");
 const ClauseModel = require("./masterClause/clause.model");
@@ -198,6 +199,7 @@ const initializeModels = (sequelize) => {
     Department: DepartmentModel(sequelize),
     Position: PositionModel(sequelize),
     Level: LevelModel(sequelize),
+    MeetingRoom: MeetingRoomModel(sequelize),
     FlowProcess: FlowProcessModel(sequelize),
     ClauseTemplate: ClauseTemplateModel(sequelize),
     Clause: ClauseModel(sequelize),

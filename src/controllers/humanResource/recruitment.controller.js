@@ -43,9 +43,10 @@ const MODULES = {
     service: recruitment.userInterview, approvalFor: null, label: "User interview",
     filters: { equal: ["id_recruitment_candidate", "status", "result"], like: { search: "candidate_name" } },
   },
+  // No approval since 2026-12-01: issued, then the candidate's answer (PATCH /offerings/status/:id).
   offerings: {
-    service: recruitment.offering, approvalFor: "recruitment offering", label: "Offering letter",
-    filters: { equal: ["id_recruitment_candidate", "status"], like: { search: "candidate_name" } },
+    service: recruitment.offering, approvalFor: null, label: "Offering letter",
+    filters: { equal: ["id_recruitment_candidate", "status", "offering_status"], like: { search: "candidate_name" } },
   },
   contracts: {
     service: recruitment.contract, approvalFor: "recruitment contract", label: "Employment contract",
@@ -152,6 +153,22 @@ async function myUserInterviews(req, res) {
   } catch (error) { return respondError(res, error); }
 }
 
+// HR records the candidate's answer to an offering letter.
+async function setOfferingStatus(req, res) {
+  try {
+    const body = req.body || {};
+    return successResponse(res, await recruitment.offering.setStatus(req.params.id, body.offering_status, req.user.id,
+      body.note, body.is_double_database !== false), "Offering status saved");
+  } catch (error) { return respondError(res, error); }
+}
+
+// Interview Summary: one row per candidate from the HR interview to the offering letter.
+async function interviewSummary(req, res) {
+  try {
+    return successResponse(res, await recruitment.interviewSummary(req.query || {}));
+  } catch (error) { return respondError(res, error); }
+}
+
 // HR sets a candidate's hiring status by hand (any of the 15 values).
 async function setCandidateHiringStatus(req, res) {
   try {
@@ -162,19 +179,19 @@ async function setCandidateHiringStatus(req, res) {
   } catch (error) { return respondError(res, error); }
 }
 
-// Master of the interview report form (Laporan Interview), shared by the HR and
-// user interviews.
+// Master of the interview report forms (Laporan Interview); each item belongs to
+// the HR or the user form (interview_type, since 2026-12-01).
 const isDoubleBody = (req) => req.body?.is_double_database !== false;
 const reportItems = {
   async list(req, res) {
     try {
       const includeInactive = String(req.query?.include_inactive) === "true";
-      return successResponse(res, await reportItemService.list({ includeInactive }));
+      return successResponse(res, await reportItemService.list({ includeInactive, interviewType: req.query?.interview_type }));
     } catch (error) { return respondError(res, error); }
   },
   async form(req, res) {
     try {
-      return successResponse(res, await reportItemService.form());
+      return successResponse(res, await reportItemService.form(req.query?.interview_type || "hr"));
     } catch (error) { return respondError(res, error); }
   },
   async create(req, res) {
@@ -218,5 +235,7 @@ module.exports = {
   setUserInterviewAttendance,
   submitUserInterviewDecision,
   myUserInterviews,
+  setOfferingStatus,
+  interviewSummary,
   reportItems,
 };

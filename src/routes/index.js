@@ -14,6 +14,7 @@ const divisionRoutes = require("./division.route");
 const departmentRoutes = require("./department.route");
 const positionRoute = require("./position.route");
 const levelRoute = require("./level.route");
+const meetingRoomRoute = require("./meetingRoom.route");
 const flowProcessRoutes = require("./flowProcess.route");
 const clauseRoute = require("./clause.route");
 const userRoute = require("./user.route");
@@ -91,6 +92,7 @@ router.use("/divisions", divisionRoutes);
 router.use("/departments", departmentRoutes);
 router.use("/positions", positionRoute);
 router.use("/levels", levelRoute);
+router.use("/meeting-rooms", meetingRoomRoute);
 router.use("/flow-process", flowProcessRoutes);
 router.use("/clauses", clauseRoute);
 router.use("/users", userRoute);
@@ -177,6 +179,7 @@ router.get("/", (req, res) => {
       departments: "/api/departments",
       positions: "/api/positions",
       levels: "/api/levels",
+      meetingRooms: "/api/meeting-rooms",
       flowProcess: "/api/flow-process",
       clauses: "/api/clauses",
       users: "/api/users",

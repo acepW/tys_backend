@@ -14,8 +14,8 @@ Ada 6 modul. Selain Database Kandidat, semuanya dibuat dengan status `pending` (
 | Database Kandidat  | `/candidates`      | - ~~`recruitment candidate`~~ | Request `approve` dan hiring `open`                       |
 | Interview HR       | `/hr-interviews`   | `recruitment hr interview`   | Kandidat aktif ~~Kandidat `approve`~~                     |
 | Interview User     | `/user-interviews` | `recruitment user interview` | Interview HR `approve` dengan `decision` = `passed`       |
-| Offering Letter    | `/offerings`       | `recruitment offering`       | Interview User `approve` dengan `decision` = `accepted`   |
-| Kontrak Kerja      | `/contracts`       | `recruitment contract`       | Offering Letter `approve`                                 |
+| Offering Letter    | `/offerings`       | - ~~`recruitment offering`~~ (tanpa approval sejak 2026-12-01, bagian 5) | Interview User `completed` + `result` = `accepted` |
+| Kontrak Kerja      | `/contracts`       | `recruitment contract`       | Offering Letter `offering_status` = `accepted by candidate` (~~Offering Letter `approve`~~, diubah 2026-12-01) |
 
 Aturan step:
 
@@ -309,6 +309,7 @@ Pemetaan kolom tabel Database Kandidat:
 | Interview User: Hasil, Catatan            | `user_interviews[0].result`, `interviewers[].description` (~~`decision`, `assessment`~~ sejak 2026-11-24) |
 | Offering: Tanggal, Dokumen, KTP, NPWP     | `offerings[0].offering_date`, `offerings[0].files_offering_letter`, `files_ktp`, `files_npwp` |
 | Tanggal Mulai Kerja                       | `offerings[0].effective_date`                                                |
+| Status Offering (sejak 2026-12-01)        | `offering_status` di setiap baris kandidat (= `offerings[0].offering_status`; `null` kalau belum ada Offering atau belum dijawab kandidat). Label: bagian 5 |
 
 Mengubah `name` kandidat ikut mengubah `candidate_name` di semua step-nya.
 
@@ -335,7 +336,7 @@ Mengubah `name` kandidat ikut mengubah `candidate_name` di semua step-nya.
   "interview_date": "2026-11-25",
   "interview_time": "09:00",
   "method": "offline",
-  "meeting_room": "Ruang Meeting 2",
+  "id_meeting_room": 1,
   "meeting_link": null,
   "id_user_interviewer": 12
 }
@@ -346,14 +347,15 @@ Mengubah `name` kandidat ikut mengubah `candidate_name` di semua step-nya.
 | `id_recruitment_candidate` | Ya | Kandidat | Hanya saat create. Dropdown: `GET /candidates/options?stage=hr interview` |
 | `interview_date`, `interview_time` | Ya | Date & Time | `YYYY-MM-DD`, `HH:MM` |
 | `method` | Ya | Method | `online` / `offline` |
-| `meeting_room` | Kalau `offline` | Interview Room | Teks bebas; dikosongkan backend kalau `online` |
+| `id_meeting_room` | Kalau `offline` | Interview Room | **Sejak 2026-12-01** dipilih dari master ruangan aktif (`GET /api/meeting-rooms`, bagian 10). Backend menyalin nama ruangan ke `meeting_room`, dan mengosongkan keduanya kalau `online`. ~~`meeting_room` teks bebas~~ tidak diterima lagi (diabaikan) |
 | `meeting_link` | Kalau `online` | Link | Dikosongkan backend kalau `offline` |
 | `id_user_interviewer` | Tidak | Pewawancara | Default HR yang membuat (H9); boleh user lain |
 
 - Bagian 1 (Recruitment Request: Company, Departemen, Divisi, Level, Position, PIC) dan Bagian 2 (Candidate Information: nama, tanggal/tempat lahir, alamat, source, phone, email, CV, application form, nomor request) tampil read-only dari `candidate` di response (sudah membawa `recruitment_request`, `company`, `department`, `division`, `position`, `level`, `user_request` = PIC, `files_cv`, `files_application_form`). Tanggal/tempat lahir, alamat, dan upload CV tambahan diisi lewat `PUT /candidates/:id`.
 - Membuat Interview HR mengubah hiring status kandidat menjadi `hr interview` (H3).
 - Satu kandidat hanya boleh punya satu Interview HR yang `scheduled` atau `completed`; setelah `no show` boleh dibuat lagi.
-- Selama `scheduled`, jadwal bisa diubah lewat `PUT /api/recruitment/hr-interviews/:id` (field yang sama, tanpa `id_recruitment_candidate`).
+- Selama `scheduled`, jadwal bisa diubah lewat `PUT /api/recruitment/hr-interviews/:id` (field yang sama, tanpa `id_recruitment_candidate`). Interview offline lama (sebelum 2026-12-01) yang ruangannya masih teks bebas harus dipilihkan `id_meeting_room` saat diubah.
+- Response membawa `room` (`id`, `name`, `location`, `capacity`, `is_active`) dan `meeting_room` (nama ruangan saat dijadwalkan; tetap terbaca walau master diubah atau dinonaktifkan). Data lama hanya punya `meeting_room`.
 - Field lama `work_system` dan `salary` masih diterima (opsional, untuk default Offering, H15). ~~`psychotest_result`, `interview_result`, `decision`~~ tidak diterima lagi sejak 2026-11-24 (data lama dipindah ke `psychotests`, `description`, `recommendation`). ~~Jadwal Interview User (`user_interview_*`) di form ini~~ dihapus; jadwal Interview User ikut fase H-D.
 
 ### 3b. Isi hasil (HR Staff, setelah interview)
@@ -371,6 +373,8 @@ Mengubah `name` kandidat ikut mengubah `candidate_name` di semua step-nya.
     { "id_report_item": 28, "score": null }
   ],
   "description": "Komunikatif, cocok dengan tim",
+  "strengths": "<p><b>Komunikatif</b>, cepat memahami alur kerja</p>",
+  "weaknesses": "<ul><li>Belum pernah memakai ERP</li></ul>",
   "recommendation": "recommended"
 }
 ```
@@ -379,9 +383,13 @@ Mengubah `name` kandidat ikut mengubah `candidate_name` di semua step-nya.
 | --- | --- | --- | --- |
 | `attendance` | Ya | Status Kehadiran | `attended` (Datang) / `no show`. Kalau `no show`, field lain diabaikan |
 | `psychotests` | Tidak | Hasil Psikotes (tabel, bisa tambah baris) | `tool_name` (Nama Alat Tes) wajib per baris, `description`, `files_result` (array file) |
-| `scores` | Ya, kalau hadir | Laporan Interview HR | Satu baris per item master (`GET /report-items/form`): `score` `KS`/`K`/`C`/`B`/`BS`. Item wajib harus dinilai; item opsional (`is_optional`) boleh `null` atau tidak dikirim |
+| `scores` | Ya, kalau hadir | Laporan Interview HR | Satu baris per item master form HR (`GET /report-items/form` atau `?interview_type=hr`): `score` `KS`/`K`/`C`/`B`/`BS`. Item wajib harus dinilai; item opsional (`is_optional`) boleh `null` atau tidak dikirim. Item form User ditolak |
 | `description` | Tidak | Deskripsi | |
+| `strengths` | Ya, kalau hadir | Kelebihan | **Sejak 2026-12-01.** Rich text (HTML string) dari editor. Dianggap kosong kalau tidak ada teks setelah tag HTML dibuang (mis. `<p></p>`) |
+| `weaknesses` | Ya, kalau hadir | Kekurangan | **Sejak 2026-12-01.** Rich text, aturan sama dengan `strengths` |
 | `recommendation` | Ya, kalau hadir | Keputusan | `recommended` (Direkomendasikan) / `not recommended` (Tidak direkomendasikan) |
+
+**Rich text** (`strengths`, `weaknesses` di sini dan di Interview User): backend menyimpan HTML **apa adanya** tanpa sanitasi (R6). Frontend **wajib menyanitasi** HTML sebelum menampilkannya (mis. DOMPurify), karena isinya dari input user.
 
 Hasilnya mengubah hiring status kandidat:
 
@@ -391,7 +399,7 @@ Hasilnya mengubah hiring status kandidat:
 | `recommended` | `completed` | `user interview` (H4) |
 | `not recommended` | `completed` | `hr interview rejected` |
 
-Detail (`GET /hr-interviews/:id`) membawa `interviewer`, `user_result`, `result_at`, `psychotests` (dengan `files_result`), dan `scores` (salinan `section`, `group_name`, `item_name`, `is_optional`, `score`, urut `sort_order`), sehingga laporan bisa ditampilkan persis seperti saat diisi walau master berubah.
+Detail (`GET /hr-interviews/:id`) membawa `interviewer`, `user_result`, `result_at`, `strengths`, `weaknesses`, `room`, `psychotests` (dengan `files_result`), dan `scores` (salinan `section`, `group_name`, `item_name`, `is_optional`, `score`, urut `sort_order`), sehingga laporan bisa ditampilkan persis seperti saat diisi walau master berubah.
 
 Filter list: `id_recruitment_candidate`, `status`, `attendance`, `recommendation`, `id_user_interviewer`, `search` (nama kandidat). ~~`decision`~~ tidak dipakai untuk Interview HR lagi.
 
@@ -417,14 +425,27 @@ Interview User baru bisa dibuat untuk kandidat yang Interview HR-nya `completed`
 ```json
 {
   "id_recruitment_candidate": 1,
+  "candidate_level": "junior",
+  "mandarin_required": true,
+  "leadership_required": false,
   "interviewers": [
     { "id_user": 7, "interview_date": "2026-11-28", "interview_time": "10:00", "method": "online", "meeting_link": "https://meet.google.com/xyz" },
-    { "id_user": 9, "interview_date": "2026-11-29", "interview_time": "13:00", "method": "offline", "meeting_room": "Ruang Direksi" }
+    { "id_user": 9, "interview_date": "2026-11-29", "interview_time": "13:00", "method": "offline", "id_meeting_room": 2 }
   ]
 }
 ```
 
-- `interviewers` wajib, minimal 1 (User #1, #2, ...). Per baris: `id_user` (User Name; satu user sekali), `interview_date`, `interview_time`, `method`, `meeting_room` (offline) / `meeting_link` (online). Position tampil otomatis: `interviewers[].position_name` diambil dari posisi user saat dijadwalkan. Backend tidak membatasi posisi user (H10); filter ke SPV/Manager/Direktur di frontend.
+- **Header Laporan Interview User** (sejak 2026-12-01, R9), diisi HR saat menjadwalkan dan berlaku untuk semua interviewer. Wajib saat create, bisa diubah selama `scheduled`:
+
+| Field | Label | Nilai |
+| --- | --- | --- |
+| `candidate_level` | Level | `junior` / `senior` |
+| `mandarin_required` | Persyaratan Mandarin | `true` (Wajib) / `false` (Tidak wajib). Kalau `true`, bagian B (Uji Bahasa Mandarin) dan rekap Mandarin wajib diisi interviewer |
+| `leadership_required` | Leadership | `true` (Wajib) / `false` (Tidak wajib). Kalau `true`, bagian C (Leadership & Management) dan rekap Leadership wajib diisi interviewer |
+
+Interview User lama (sebelum 2026-12-01) berisi `null` di ketiganya; diperlakukan tidak wajib.
+
+- `interviewers` wajib, minimal 1 (User #1, #2, ...). Per baris: `id_user` (User Name; satu user sekali), `interview_date`, `interview_time`, `method`, `id_meeting_room` (offline, dari master ruangan sejak 2026-12-01; ~~`meeting_room` teks bebas~~) / `meeting_link` (online). Nama ruangan disalin ke `interviewers[].meeting_room`, dan detail ruangan ada di `interviewers[].room`. Position tampil otomatis: `interviewers[].position_name` diambil dari posisi user saat dijadwalkan. Backend tidak membatasi posisi user (H10); filter ke SPV/Manager/Direktur di frontend.
 - Dropdown kandidat: `GET /candidates/options?stage=user interview` (yang Interview HR-nya Direkomendasikan).
 - Membuat Interview User mengubah hiring status menjadi `user interview` (juga setelah No Show).
 - **Ubah jadwal** (selama `scheduled`): `PUT /api/recruitment/user-interviews/:id` dengan `interviewers` lengkap. Baris dengan `id` diubah, tanpa `id` ditambah, yang tidak dikirim dihapus. Interviewer yang kehadirannya sudah diisi tidak bisa diubah/dihapus (kirim ulang apa adanya).
@@ -446,14 +467,60 @@ Interview User baru bisa dibuat untuk kandidat yang Interview HR-nya `completed`
 
 ```json
 {
-  "scores": [{ "id_report_item": 1, "score": "B" }],
+  "scores": [
+    { "id_report_item": 31, "score": "B" },
+    { "id_report_item": 38, "score": "C" }
+  ],
+  "core_competency_note": "Paham alur perizinan dan regulasi terbaru",
+  "mandarin_test_context": "Membaca kontrak kerja sama 200 karakter",
+  "mandarin_speaking_test": "passed",
+  "mandarin_reading_test": "not passed",
+  "leadership_note": null,
+  "case_title": "Audit dokumen klien",
+  "case_task": "Temukan kesalahan di 5 dokumen",
+  "case_assessments": ["problem diagnosis", "solution accuracy"],
+  "case_result": "4 dari 5 kesalahan ditemukan",
+  "technical_requirement": "meets",
+  "mandarin_speaking_requirement": "meets",
+  "mandarin_reading_requirement": "does not meet",
+  "leadership_requirement": null,
+  "strengths": "<p>Teliti dan cepat belajar</p>",
+  "weaknesses": "<p>Reading Mandarin perlu kursus 3 bulan</p>",
+  "decision_reason": "Kompetensi teknis sesuai, Mandarin bisa dikembangkan",
+  "recommended_salary": 6500000,
   "description": "Pemahaman teknis baik",
   "decision": "accepted"
 }
 ```
 
-- Hanya setelah HR mengisi kehadiran `attended`. Form laporan sama dengan Interview HR (`GET /report-items/form`); item wajib harus dinilai.
-- `decision`: `accepted` (Diterima), `considered` (Dipertimbangkan), `not accepted` (Tidak Diterima).
+- Hanya setelah HR mengisi kehadiran `attended`.
+- **Sejak 2026-12-01 laporan User memakai form sendiri** sesuai template "Laporan Interview User", bukan lagi form HR (~~form laporan sama dengan Interview HR~~):
+
+| Bagian template | Field | Wajib | Nilai / keterangan |
+| --- | --- | --- | --- |
+| A. Kompetensi Inti (KS–BS) | `scores` item section "Kompetensi Inti" | Ya | Item dari `GET /report-items/form?interview_type=user` |
+| A. Bukti / catatan kompetensi inti | `core_competency_note` | Tidak | Teks |
+| B. Uji Bahasa Mandarin (KS–BS) | `scores` item section "Uji Bahasa Mandarin" (`required_when: "mandarin"`) | Kalau `mandarin_required` | Kalau tidak wajib, boleh tidak dinilai |
+| B. Materi tes / konteks | `mandarin_test_context` | Tidak | Teks |
+| B. Speaking, Reading: Lulus / Tidak lulus | `mandarin_speaking_test`, `mandarin_reading_test` | Kalau `mandarin_required` | `passed` / `not passed` |
+| C. Leadership & Management (KS–BS) | `scores` item section "Leadership & Management" (`required_when: "leadership"`) | Kalau `leadership_required` | Kalau tidak wajib, boleh tidak dinilai |
+| C. Bukti kepemimpinan / jumlah anggota tim | `leadership_note` | Tidak | Teks |
+| D. Studi kasus: Judul, Tugas, Hasil & bukti | `case_title`, `case_task`, `case_result` | Tidak | Teks |
+| D. Penilaian (centang) | `case_assessments` | Tidak | Array dari: `problem diagnosis` (Diagnosis masalah), `risk` (Risiko), `solution accuracy` (Akurasi solusi), `communication` (Komunikasi), `priority` (Prioritas). Disimpan urut seperti daftar ini |
+| E. Kompetensi teknis utama | `technical_requirement` | Ya | `meets` (Memenuhi) / `needs consideration` (Perlu dipertimbangkan) / `does not meet` (Tidak memenuhi) |
+| E. Mandarin Speaking, Mandarin Reading (jika wajib) | `mandarin_speaking_requirement`, `mandarin_reading_requirement` | Kalau `mandarin_required` | `meets` / `does not meet` |
+| E. Leadership (jika wajib) | `leadership_requirement` | Kalau `leadership_required` | `meets` / `does not meet` |
+| E. Kekuatan utama | `strengths` | Ya | Rich text, sama dengan Kelebihan di Interview HR (R5). Sanitasi di frontend |
+| E. Gap / risiko & rencana onboarding | `weaknesses` | Ya | Rich text, sama dengan Kekurangan di Interview HR |
+| E. Keputusan User | `decision` | Ya | Lihat di bawah |
+| E. Alasan keputusan | `decision_reason` | Ya | Teks |
+| E. Tanggal pelaporan | `report_date` | Otomatis | Tanggal laporan pertama kali diisi (response) |
+| (tambahan, R14) Rekomendasi gaji | `recommended_salary` | Tidak | Angka ≥ 0. Dipakai sebagai default Gaji di Offering Letter |
+| (lama) Deskripsi | `description` | Tidak | Masih diterima |
+
+Pilihan untuk dropdown/centang ada di `options` response `GET /report-items/form?interview_type=user`.
+
+- `decision`: `accepted`, `considered`, `not accepted`. **Label di form User sejak 2026-12-01** (R11): Direkomendasikan / Dipertimbangkan / Tidak direkomendasikan (~~Diterima / Dipertimbangkan / Tidak Diterima~~). Nilai dan aturannya tidak berubah.
 - Hanya interviewer itu sendiri yang boleh mengisi (403 kalau `APPROVAL_ENFORCE=true`; sementara hanya dicatat di log).
 - Setelah **semua** interviewer hadir dan memutuskan, hasil kandidat dihitung (H5):
 
@@ -463,7 +530,7 @@ Interview User baru bisa dibuat untuk kandidat yang Interview HR-nya `completed`
 | Tidak ada `not accepted`, ada `considered` | `considered` | `user interview consideration` |
 | Semua `accepted` | `accepted` | `offering letter` |
 
-- **Pertimbangan** (H6): `consideration_due_date` = 14 hari sejak hasil `considered`. Interviewer yang memilih `considered` boleh mengirim ulang endpoint yang sama dengan `accepted` / `not accepted` (cukup `{ "decision": "accepted" }`; laporan tetap yang pertama), lalu hasil dihitung ulang. Setelah lewat 14 hari status **tidak** berubah otomatis.
+- **Pertimbangan** (H6): `consideration_due_date` = 14 hari sejak hasil `considered`. Interviewer yang memilih `considered` boleh mengirim ulang endpoint yang sama dengan `accepted` / `not accepted` (cukup `{ "decision": "accepted" }`; laporan tetap yang pertama; sejak 2026-12-01 boleh ikut mengirim `decision_reason` dan `recommended_salary` baru), lalu hasil dihitung ulang. Setelah lewat 14 hari status **tidak** berubah otomatis.
 - Response list/detail membawa `needs_decision_reminder` (`true` mulai 3 hari sebelum `consideration_due_date`) dan `is_consideration_overdue`. Sistem belum punya notifikasi/email, jadi tampilkan sebagai penanda.
 
 ### 4d. Interview saya (interviewer)
@@ -474,7 +541,7 @@ Baris interviewer milik user login (terbaru dulu), masing-masing dengan `user_in
 
 ### 4e. Detail
 
-`GET /user-interviews/:id` membawa `candidate` (Bagian 1 dan 2), `interviewers` (dengan `user`, `user_attendance`, `scores`, `decision`, `description`), dan `hr_interview`: Interview HR terakhir yang Direkomendasikan, untuk Bagian 2 "Hasil Psikotes" (`psychotests` + `files_result`) dan "Laporan Interview HR" (`description` + `scores`, bisa dibuka sebagai detail).
+`GET /user-interviews/:id` membawa `candidate_level`, `mandarin_required`, `leadership_required`, `candidate` (Bagian 1 dan 2), `interviewers` (dengan `user`, `user_attendance`, `room`, `scores`, `decision`, `description`, dan sejak 2026-12-01 semua field laporan User di tabel 4c), dan `hr_interview`: Interview HR terakhir yang Direkomendasikan, untuk Bagian 2 "Hasil Psikotes" (`psychotests` + `files_result`) dan "Laporan Interview HR" (`description` + `scores`, bisa dibuka sebagai detail).
 
 Filter list: `id_recruitment_candidate`, `status`, `result`, `search` (nama kandidat). ~~`decision`~~ tidak dipakai lagi.
 
@@ -496,7 +563,50 @@ Filter list: `id_recruitment_candidate`, `status`, `result`, `search` (nama kand
 }
 ```
 
-Jika tidak dikirim saat create, nilai default-nya: `job_title` dan `id_department` dari kandidat; `effective_date`, `salary`, `benefit` dari interview user (tanggal aktif kerja, rekomendasi gaji, rekomendasi benefit); `offering_date` hari ini. `effective_date` wajib ~~(terisi otomatis dari interview user)~~. **Sejak 2026-11-24** form Interview User baru tidak berisi tanggal aktif, gaji, dan benefit, jadi `effective_date` (dan biasanya `salary`, `benefit`) perlu diisi di form Offering. Offering bisa dibuat untuk kandidat yang Interview User-nya `completed` + `result: "accepted"` (sebelumnya approve + accepted). Filter list: `id_recruitment_candidate`, `status`, `search`.
+**Sejak 2026-12-01 Offering Letter tidak memakai approval** (R15). Offering langsung `status: "issued"`, lalu HR mencatat jawaban kandidat lewat aksi **offering status**. Endpoint `PATCH /offerings/approve/:id` dan `/reject/:id` sudah dihapus, dan list/detail tidak lagi membawa `is_can_approve_reject`. Rancangan: [recruitment-offering-requirement.md](recruitment-offering-requirement.md) bagian 5.
+
+Isian sesuai mock up klien:
+
+| Bagian | Isian | Field | Keterangan |
+| --- | --- | --- | --- |
+| 1. Recruitment Request | Company, Departemen, Divisi, Level, Position | `candidate.company`, `candidate.department`, `candidate.division`, `candidate.level`, `candidate.position` | Read-only, dari kandidat (salinan request) |
+| 1 | PIC HR | `pic_hr` (`id`, `name`) | Read-only, **hanya di detail**: pewawancara Interview HR terakhir yang Direkomendasikan (R13) |
+| 1 | PIC User | `pic_user[]` (`id`, `name`, `position_name`) | Read-only, **hanya di detail**: user yang menginterview kandidat, yaitu interviewer yang hadir di Interview User terakhir yang `accepted` (R13) |
+| 2 | Name | `candidate_name` | Otomatis |
+| 2 | Tempat Lahir, Tanggal Lahir, Alamat | `birth_place`, `birth_date`, `address` | **Default dari kandidat sejak 2026-12-01**, bisa diubah |
+| 2 | Jabatan, Departemen | `job_title`, `id_department` | Default dari kandidat, bisa diubah sesuai rekomendasi user/management |
+| 2 | Tanggal Efektif Bekerja | `effective_date` | Wajib |
+| 2 | Gaji | `salary` | **Default dari `recommended_salary` interviewer** yang memilih Diterima (terbaru dulu, R14); untuk Interview User lama dari `recommended_salary` Interview User. Bisa diubah, mis. setelah negosiasi |
+| 2 | Benefit | `benefit` | Diisi manual (default `recommended_benefit` Interview User lama kalau ada) |
+| - | Tanggal offering | `offering_date` | Default hari ini |
+| - | Dokumen | `files_offering_letter`, `files_ktp`, `files_npwp` | Sama seperti sebelumnya |
+
+- Offering bisa dibuat untuk kandidat yang Interview User-nya `completed` + `result: "accepted"`. `effective_date` wajib.
+- Satu kandidat hanya punya satu Offering, apa pun jawabannya. Setelah kandidat menolak, tidak bisa dibuat Offering baru (R18); HR tetap bisa mengubah hiring status manual.
+- Edit (`PUT /offerings/:id`) hanya selama `offering_status` masih kosong atau `negotiation`.
+
+### 5a. Offering status (HR)
+
+`PATCH /api/recruitment/offerings/status/:id`
+
+```json
+{ "offering_status": "negotiation", "note": "Kandidat minta gaji 6,5 juta (opsional)" }
+```
+
+| `offering_status` | Label | Hiring status kandidat | Lanjutan |
+| --- | --- | --- | --- |
+| `null` | (belum dijawab) | `offering letter` | Bisa diedit, bisa diisi status apa pun |
+| `negotiation` | Negosiasi | `negotiation` | Bisa diedit (mis. gaji), lalu diisi lagi `accepted by candidate` / `rejected by candidate` |
+| `accepted by candidate` | Diterima oleh kandidat | `work contract` | **Final.** Kontrak Kerja bisa dibuat |
+| `rejected by candidate` | Ditolak oleh kandidat | `rejected by candidate` | **Final** |
+
+- Status yang sama dengan sekarang ditolak 409; status final tidak bisa diubah lagi (409).
+- Response: detail Offering, dengan `offering_status_at` dan `user_offering_status` (yang mencatat). Riwayat ada di `verification_progress` Offering (`offering <status>`, dengan `note`) dan di riwayat kandidat (`hiring status <nilai>`).
+- Offering status juga tampil di Database Kandidat (`offering_status`, bagian 2) dan Interview Summary (bagian 9).
+
+Filter list: `id_recruitment_candidate`, `status`, `offering_status`, `search` (nama kandidat).
+
+~~Jika tidak dikirim saat create, `effective_date`, `salary`, `benefit` diambil dari interview user (tanggal aktif kerja, rekomendasi gaji, rekomendasi benefit). Offering dibuat `pending` dan di-approve lewat `recruitment offering`.~~ Diubah 2026-12-01.
 
 ## 6. Kontrak Kerja (`/contracts`)
 
@@ -513,7 +623,7 @@ Jika tidak dikirim saat create, nilai default-nya: `job_title` dan `id_departmen
 }
 ```
 
-Jika tidak dikirim saat create, nilai default-nya: nama dari kandidat; `birth_place`, `birth_date`, `address`, `job_title`, `id_department`, `salary` dari offering letter yang approved; `contract_date` hari ini. `id_employee_supervisor` (Bertanggung jawab kepada) adalah `id` karyawan; ambil daftarnya dari `GET /api/employees`. Filter list: `id_recruitment_candidate`, `status`, `search`.
+Jika tidak dikirim saat create, nilai default-nya: nama dari kandidat; `birth_place`, `birth_date`, `address`, `job_title`, `id_department`, `salary` dari offering letter yang diterima kandidat (`offering_status: "accepted by candidate"`; ~~offering letter yang approved~~, diubah 2026-12-01); `contract_date` hari ini. `id_employee_supervisor` (Bertanggung jawab kepada) adalah `id` karyawan; ambil daftarnya dari `GET /api/employees`. Filter list: `id_recruitment_candidate`, `status`, `search`.
 
 ## Verification progress
 
@@ -563,6 +673,13 @@ Master baru untuk field Level, polanya sama seperti master department/division:
 | 400  | `files_cv must be a non-empty array`, `files_cv cannot be emptied: a candidate needs a CV` | Kandidat tanpa CV            |
 | 400  | `has_professional_license must be true or false`, `license_type must be one of: ...`, `license_type_other is required when license_type is other`, `has_professional_license is required to set a license type` | Validasi lisensi kandidat |
 | 404  | `Recruitment candidate has no approval`                                | (Hanya dari service; route approve/reject kandidat sudah tidak ada, jadi 404) |
+| 400  | `id_meeting_room is required for an offline interview`, `id_meeting_room must be a positive integer`; 404 `Meeting room not found or inactive` | Jadwal offline tanpa ruangan master / ruangan nonaktif (sejak 2026-12-01) |
+| 400  | `strengths is required`, `weaknesses is required`, `<field> must be a string` | Kelebihan/Kekurangan kosong saat kandidat hadir (sejak 2026-12-01) |
+| 400  | `candidate_level must be one of: junior, senior`, `mandarin_required must be true or false`, `leadership_required must be true or false` | Header Interview User (sejak 2026-12-01) |
+| 400  | `technical_requirement is required`, `decision_reason is required`, `<field> is required when Mandarin is required`, `<field> is required when leadership is required`, `case_assessments may only contain: ...` | Laporan Interview User (sejak 2026-12-01) |
+| 400  | `offering_status must be one of: rejected by candidate, negotiation, accepted by candidate` | Aksi offering status |
+| 409  | `The offering letter is already ...`, `The offering letter cannot be edited once it is ...` | Offering status sama / sudah final |
+| 409  | `Candidate needs an offering letter accepted by the candidate first`   | Kontrak sebelum Offering diterima kandidat |
 
 ## Setup
 
@@ -574,19 +691,88 @@ Master baru untuk field Level, polanya sama seperti master department/division:
   - Pengajuan lama yang punya company diberi `request_no`.
   - Kolom `status` kandidat dihapus, flow `recruitment candidate` dinonaktifkan, dan kolom lisensi kandidat ditambahkan.
   - `db:setup-approval-flows` membuat flow `request manager hr` yang baru. Atur posisi SPV HR (flow `request spv hr`, dulu SPV/Manager HR) dan Manager HR lewat `/api/approval-flows`.
+- **2026-12-01**: `npm run db:sync-recruitment-offering` (DB1 dan DB2, aman dijalankan ulang), **wajib sebelum kode ini jalan** karena model membaca kolom baru:
+  - membuat tabel `meeting_rooms` dan kolom `id_meeting_room` di Interview HR dan interviewer User;
+  - menambah `strengths` / `weaknesses`, header Interview User, dan kolom laporan User;
+  - menambah `interview_type` / `required_when` di master laporan (item lama menjadi `hr`) dan mengisi 14 item "Laporan Interview User";
+  - menambah `offering_status` di Offering; Offering lama `approve` → `issued` + `accepted by candidate`, `pending` → `issued` (belum dijawab), `reject` dibiarkan; flow `recruitment offering` dinonaktifkan.
+  - Master ruangan masih kosong setelah migrasi: isi lewat `POST /api/meeting-rooms` sebelum menjadwalkan interview offline.
 
 ## 8. Master Laporan Interview (`/api/recruitment/report-items`, sejak 2026-11-24)
 
-Item form Laporan Interview, dipakai Interview HR dan Interview User (form keduanya sama). Diisi awal dari dokumen klien "Laporan Interview HR" (29 item). Skala penilaian tetap: `KS` Kurang Sekali, `K` Kurang, `C` Cukup, `B` Baik, `BS` Baik Sekali.
+Item form Laporan Interview. **Sejak 2026-12-01 Interview HR dan Interview User punya form sendiri** (`interview_type`: `hr` / `user`; ~~form keduanya sama~~). Form HR diisi awal dari "Laporan Interview HR" (29 item), form User dari "Laporan Interview User" (14 item: Kompetensi Inti 7, Uji Bahasa Mandarin 2, Leadership & Management 5). Skala penilaian tetap: `KS` Kurang Sekali, `K` Kurang, `C` Cukup, `B` Baik, `BS` Baik Sekali.
 
 | Aksi | Method & endpoint | Keterangan |
 | --- | --- | --- |
-| Form untuk ditampilkan | `GET /api/recruitment/report-items/form` | `{ scale, sections: [{ name, groups: [{ name, description, items: [{ id, name, description, is_optional }] }] }] }`. `group.name` `null` = item tanpa kelompok (mis. Pola Kerja). Hanya item aktif, urut `sort_order` |
-| List master | `GET /api/recruitment/report-items` | Datar, urut `sort_order`. `?include_inactive=true` untuk ikut menampilkan yang nonaktif |
-| Tambah | `POST /api/recruitment/report-items` | `section` dan `item_name` wajib; `group_name`, `group_description`, `item_description`, `is_optional` (default `false`), `sort_order` (default paling akhir) opsional |
+| Form untuk ditampilkan | `GET /api/recruitment/report-items/form?interview_type=hr\|user` | Default `hr`. `{ interview_type, scale, sections: [{ name, groups: [{ name, description, items: [{ id, name, description, is_optional, required_when }] }] }] }`. `group.name` `null` = item tanpa kelompok (mis. Pola Kerja). Hanya item aktif, urut `sort_order`. Form `user` juga membawa `options` (pilihan `candidate_levels`, `test_results`, `case_assessments`, `technical_requirement_results`, `requirement_results`) untuk bagian laporan User yang bukan nilai (bagian 4c) |
+| List master | `GET /api/recruitment/report-items` | Datar, urut `sort_order`. `?interview_type=hr\|user` untuk satu form (tanpa filter: semua), `?include_inactive=true` untuk ikut menampilkan yang nonaktif |
+| Tambah | `POST /api/recruitment/report-items` | `section` dan `item_name` wajib; `interview_type` (default `hr`), `group_name`, `group_description`, `item_description`, `is_optional` (default `false`), `required_when` (`mandarin` / `leadership` / `null`), `sort_order` (default paling akhir) opsional |
 | Ubah | `PUT /api/recruitment/report-items/:id` | Field yang sama, plus `is_active` untuk mengaktifkan lagi |
 | Nonaktifkan | `DELETE /api/recruitment/report-items/:id` | Item tidak muncul di laporan baru; laporan lama menyimpan salinannya sendiri |
 
-- Nama item harus unik dalam satu `section` + `group_name` di antara item aktif (400 `The item already exists in this section and group`).
+- Nama item harus unik dalam satu form (`interview_type`) + `section` + `group_name` di antara item aktif (400 `The item already exists in this section and group`).
+- `required_when` (sejak 2026-12-01, R8): item hanya wajib dinilai kalau Interview User mewajibkan Mandarin (`mandarin`) / Leadership (`leadership`). `null` = selalu wajib (kecuali `is_optional`). Di salinan nilai (`scores[].is_optional`), item yang tidak wajib untuk laporan itu tercatat `true`.
 - `is_optional` (`true`) = item bertanda * di form klien (bagian Pola Kerja, Kemampuan Memimpin, Kemampuan Bahasa Mandarin): boleh tidak dinilai. Item lain wajib dinilai sebelum memilih rekomendasi/keputusan (berlaku di fase H-C/H-D).
 - Tampilkan huruf bagian (A, B, C) dan nomor item berdasarkan urutan dari response; nama di master tanpa penomoran.
+
+## 9. Interview Summary (`GET /api/recruitment/interview-summary`, sejak 2026-12-01)
+
+Ringkasan hasil dari Interview HR sampai Offering Letter (mock up klien "Interview Summary"). Satu baris per kandidat aktif yang punya minimal satu Interview HR, kandidat terbaru dulu. Rancangan: [recruitment-offering-requirement.md](recruitment-offering-requirement.md) bagian 4.
+
+Query (semua opsional): `id_recruitment_request`, `id_position`, `hiring_status` (kandidat), `offering_status`, `search` (nama kandidat), `page` + `limit`. Tanpa `page`/`limit` response berupa array; dengan paging `{ data, pagination }` seperti list lain.
+
+```json
+{
+  "no": 1,
+  "id_recruitment_candidate": 12,
+  "candidate_name": "Budi",
+  "job_title": "Staff Admin",
+  "position": { "id": 2, "position_name": "Staff" },
+  "department": { "id": 3, "department_name": "Sales & Marketing" },
+  "recruitment_request": { "id": 4, "request_no": "REC-TYS-12-2026-0001", "hiring_deadline": "2026-12-31", "hiring_status": "open" },
+  "hr_interview": { "id": 7, "recommendation": "recommended", "interviewer": { "id": 5, "name": "HR A" }, "strengths": "<p>...</p>", "weaknesses": "<p>...</p>" },
+  "user_interview": {
+    "id": 3, "status": "completed", "result": "accepted",
+    "interviewers": [
+      { "id": 5, "id_user": 9, "name": "Manager A", "position_name": "Manager", "attendance": "attended", "decision": "accepted", "strengths": "<p>...</p>", "weaknesses": "<p>...</p>" }
+    ]
+  },
+  "files_cv": [],
+  "files_application_form": [],
+  "hiring_status": "negotiation",
+  "offering": { "id": 2, "status": "issued", "offering_status": "negotiation" },
+  "offering_status": "negotiation"
+}
+```
+
+| Kolom klien | Field |
+| --- | --- |
+| No | `no` |
+| Posisi | `position.position_name` (atau `job_title`) |
+| Target Tanggal Hiring | `recruitment_request.hiring_deadline` |
+| Hiring Status | `recruitment_request.hiring_status` (`open` / `close`) |
+| Nama Kandidat | `candidate_name` |
+| Summary Hasil Interview HR: Kelebihan, Kekurangan | `hr_interview.strengths`, `hr_interview.weaknesses` (Interview HR `completed` terakhir; `null` kalau belum ada) |
+| Summary Hasil Interview User: Kelebihan, Kekurangan | Per interviewer `user_interview.interviewers[]`: `name`, `strengths`, `weaknesses` (Interview User terakhir) |
+| Lampiran: CV, Application Form | `files_cv`, `files_application_form` |
+| Lampiran: Laporan Interview HR | Buka `GET /hr-interviews/:id` dengan `hr_interview.id` (bukan file) |
+| Status Kandidat | `hiring_status` (label: bagian 2) |
+| Status Offering | `offering_status` (label: bagian 5a; `null` = belum ada Offering / belum dijawab) |
+
+Kelebihan/Kekurangan berupa HTML rich text: sanitasi sebelum ditampilkan.
+
+## 10. Master Meeting Room (`/api/meeting-rooms`, sejak 2026-12-01)
+
+Ruangan yang dipilih untuk interview offline (Interview HR dan setiap interviewer Interview User). Master generik, bisa dipakai modul lain. Path ini **tidak** berawalan `/api/recruitment`.
+
+| Aksi | Endpoint | Keterangan |
+| --- | --- | --- |
+| List | `GET /api/meeting-rooms` | Hanya yang aktif, urut nama. `?include_inactive=true` untuk semua, `?search=` mencari nama atau lokasi. Pakai list aktif untuk dropdown Interview Room |
+| Detail | `GET /api/meeting-rooms/:id` | |
+| Buat | `POST /api/meeting-rooms` | `{ "name": "Ruang Meeting 2", "location": "Lantai 2", "capacity": 8, "description": "Ada proyektor" }`. `name` wajib; lainnya opsional |
+| Edit | `PUT /api/meeting-rooms/:id` | Field yang sama, plus `is_active` untuk mengaktifkan lagi |
+| Nonaktifkan | `DELETE /api/meeting-rooms/:id` | Soft delete (`is_active` = false). Tidak bisa dipilih lagi; interview yang sudah dijadwalkan tetap menyimpan nama ruangannya |
+
+- `name` unik di antara ruangan aktif (400 `A meeting room with this name already exists`). Mengaktifkan lagi ruangan nonaktif ditolak kalau namanya sudah dipakai ruangan aktif lain.
+- `capacity` bilangan bulat > 0 atau `null` (400 `capacity must be a positive whole number`).
+- Belum ada cek bentrok jadwal ruangan (R3).

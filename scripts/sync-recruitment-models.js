@@ -28,6 +28,8 @@ const { syncModel, models, db1, db2 } = require("../src/models");
 
 const recruitmentModels = [
   "Level",
+  // Before the interviews, whose id_meeting_room refers to it (2026-12-01).
+  "MeetingRoom",
   "RecruitmentRequest",
   "RecruitmentRequestRevision",
   "RecruitmentCandidate",
