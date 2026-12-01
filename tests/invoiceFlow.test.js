@@ -546,9 +546,12 @@ test("rejecting a receipt needs the full checklist with a note on each unchecked
     withholdingTaxes: [{ id: 51, id_invoice: 1, tax_type: "pph_23", status: "verification" }],
   });
   const { dpp: _dpp, ...withoutDpp } = checklist;
+  // The 10 items sent before 2026-12-01 are no longer enough.
+  const { facility_type: _f, pph_type: _p, tax_object_code: _c, tax_object: _o, ...tenItems } = checklist;
   for (const [list, message] of [
     [undefined, /checklist must be an object/],
     [withoutDpp, /checklist must contain every item \(missing: dpp\)/],
+    [tenItems, /checklist must contain every item \(missing: facility_type, pph_type, tax_object_code, tax_object\)/],
     [{ ...checklist, dpp: { note: "x" } }, /checklist\.dpp\.checked must be a boolean/],
     [{ ...checklist, dpp: { checked: false, note: 5 } }, /checklist\.dpp\.note must be a string/],
     [{ ...checklist, dpp: { checked: false, note: " " } }, /checklist\.dpp\.note is required when the item is not checked/],
@@ -569,6 +572,8 @@ test("accepting a receipt needs every checklist item and a valid receipt number,
     [{ ...acceptBody, checklist: undefined }, /checklist must be an object/],
     [{ ...acceptBody, checklist: { ...checklist, rate: "yes" } }, /checklist\.rate\.checked must be a boolean/],
     [{ ...acceptBody, checklist: { ...checklist, dpp: { checked: false }, rate: false } }, /unchecked: dpp, rate/],
+    [{ ...acceptBody, checklist: { ...checklist, pph_type: false, tax_object_code: { checked: false } } },
+      /unchecked: pph_type, tax_object_code/],
     [{ ...acceptBody, receipt_no: " " }, /receipt_no is required/],
     [{ ...acceptBody, tax_period: "2026-11" }, /tax_period must use MM-YYYY format/],
     [{ ...acceptBody, tax_period: "13-2026" }, /tax_period must use MM-YYYY format/],

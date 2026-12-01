@@ -2443,7 +2443,8 @@ class InvoiceService extends DualDatabaseService {
    * Creates the invoice of 50% that replaces a converted one: same source,
    * customer and taxes, half the sub total with the taxes recalculated at the
    * active rates, the next invoice number and the same days until due. It is a
-   * proforma waiting for payment, as the director already approved it.
+   * pending proforma draft: AR & AP checks and submits it and SPV FAT Internal
+   * approves it, like any invoice (decision 63, replaces U3).
    */
   async _convertInvoice(invoice, cancellation, idUser, t1, t2) {
     const now = new Date();
@@ -2473,7 +2474,6 @@ class InvoiceService extends DualDatabaseService {
         // A debit note left active follows the invoice that is still billed.
         id_debit_note: cancellation.cancel_debit_note ? null : invoice.id_debit_note,
         id_user_create: idUser,
-        id_user_approve: idUser,
         currency_type: invoice.currency_type,
         date: now,
         due_date: dueDate,
@@ -2489,7 +2489,7 @@ class InvoiceService extends DualDatabaseService {
         pph_4_ayat_2,
         total,
         note: `Converted to 50% from invoice ${invoice.invoice_no}`,
-        status: "waiting for payment",
+        status: "pending",
         tax_invoice_status: "none",
         is_final: false,
         id_invoice_converted_from: invoice.id,
@@ -2503,7 +2503,7 @@ class InvoiceService extends DualDatabaseService {
       created.id,
       idUser,
       "created",
-      `Converted to 50% from invoice ${invoice.invoice_no}, approved by Director`,
+      `Converted to 50% from invoice ${invoice.invoice_no}, approved by Director; waiting for AR & AP to submit`,
       t1,
       t2,
     );

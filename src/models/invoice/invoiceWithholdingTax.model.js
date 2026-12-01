@@ -5,17 +5,22 @@ const { DataTypes } = require("sequelize");
 const WHT_TYPES = ["pph_23", "pph_4_ayat_2"];
 const WHT_STATUSES = ["waiting", "verification", "rejected", "clear"];
 // What AR & AP checks on a receipt before accepting it; every item must pass.
+// In the order of the FAT Internal requirement (14 items since 2026-12-01).
 const WHT_CHECKLIST = [
-  "recipient_npwp", // Identitas NPWP penerima penghasilan
-  "withholder_npwp", // Identitas NPWP pemotong pajak
   "receipt_no", // Nomor bukti potong
   "tax_period", // Masa pajak bukti potong
-  "receipt_date", // Tanggal bukti potong
+  "recipient_npwp", // Identitas NPWP penerima penghasilan
+  "facility_type", // Jenis fasilitas
+  "pph_type", // Jenis PPh
+  "tax_object_code", // Kode objek pajak
+  "tax_object", // Objek pajak
   "dpp", // Dasar pengenaan pajak
   "rate", // Tarif pajak
   "amount", // Nilai PPh dipotong
   "reference_date", // Tanggal dokumen referensi
   "reference_no", // Nomor dokumen referensi
+  "withholder_npwp", // Identitas NPWP pemotong pajak
+  "receipt_date", // Tanggal bukti potong
 ];
 
 // One withholding tax receipt per PPh type of a paid-off invoice. DPP, rate and

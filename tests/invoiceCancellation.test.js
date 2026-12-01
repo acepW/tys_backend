@@ -168,7 +168,9 @@ test("sales requests a conversion; AR & AP, SPV and the director approve it in t
     [created.invoice_no, created.status, created.is_final, created.tax_invoice_status, created.sub_total,
       created.ppn, created.pph, created.total, created.id_invoice_converted_from, created.id_contract_payment,
       created.tax_ppn, created.tax_pph_23],
-    [`002/INV/TYS/${roman}/${now.getFullYear()}`, "waiting for payment", false, "none", 500001, 55000, 10000, 545001, 1, 7, true, true]);
+    [`002/INV/TYS/${roman}/${now.getFullYear()}`, "pending", false, "none", 500001, 55000, 10000, 545001, 1, 7, true, true]);
+  // A draft: SPV FAT Internal approves it later (decision 63).
+  assert.equal(created.id_user_approve, undefined);
   // Same 30 days until due as the cancelled invoice.
   assert.equal(new Date(created.due_date) - new Date(created.date), 30 * 24 * 60 * 60 * 1000);
   // Service lines at 50%, the rounding difference on the last line.
@@ -179,6 +181,17 @@ test("sales requests a conversion; AR & AP, SPV and the director approve it in t
     [1, "cancellation requested"], [1, "cancellation reviewed"], [1, "cancellation verified"],
     [created.id, "created"], [1, "converted"]]);
   assert.equal(state.InvoiceVerificationProgress.at(-1).note, `OK; Converted to 50%, replaced by invoice ${created.invoice_no}`);
+
+  // AR & AP may edit the draft without touching the 50% sub total, then it
+  // goes through the usual submit and SPV approval to waiting for payment.
+  await invoiceService.updateDraft(created.id, { tax_pph_23: false }, false);
+  assert.deepEqual([created.sub_total, created.ppn, created.pph, created.total], [500001, 55000, 0, 555001]);
+  await invoiceService.submitInvoice(created.id, null, 7, false);
+  assert.equal(created.status, "on verification");
+  await invoiceService.approveInvoice(created.id, null, 8, false);
+  assert.deepEqual([created.status, created.id_user_approve], ["waiting for payment", 8]);
+  assert.deepEqual(state.InvoiceVerificationProgress.filter((row) => row.id_invoice === created.id).map((row) => row.status),
+    ["created", "submitted", "approved"]);
 });
 
 test("a full cancel approved by the director cancels the invoice without creating one", async (t) => {

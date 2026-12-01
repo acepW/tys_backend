@@ -101,7 +101,7 @@ FP / Final Invoice: tax_invoice_status requested ─AR&AP upload FP + file_final
 | 4     | AR&AP cek bukti bayar sesuai invoice                                                  | -                                       | 1     | Selesai           | `PATCH /invoices/payment-accept/:id`, `/payment-reject/:id`                                               |
 | 4.1   | Sesuai + ada PPh → Sales menagih bukti potong, masuk Outstanding Withholding Tax List | PAID, Waiting for Withholding Tax Receipt | 3   | Selesai           | `payment-accept` yang melunasi invoice ber-PPh 23 / PPh 4(2) membuat baris `withholding_taxes` dan status `paid waiting wht`. List-nya sendiri report (ditunda). |
 | 4.1.1 | Sales upload bukti potong                                                             | Withholding Tax Verification            | 3     | Selesai           | `PATCH /invoices/:id/withholding-taxes/:whtId/upload`, per jenis PPh.                                     |
-| 4.1.2 | AR&AP cek checklist 10 item, isi nomor, masa pajak, tanggal bukti potong              | PAID & CLEAR                            | 3     | Selesai           | `PATCH /invoices/:id/withholding-taxes/:whtId/accept`, semua item checklist wajib. Data untuk Withholding Tax (PPh 23) List (report, ditunda). |
+| 4.1.2 | AR&AP cek checklist 14 item (~~10 item~~, poin 68), isi nomor, masa pajak, tanggal bukti potong              | PAID & CLEAR                            | 3     | Selesai           | `PATCH /invoices/:id/withholding-taxes/:whtId/accept`, semua item checklist wajib. Data untuk Withholding Tax (PPh 23) List (report, ditunda). |
 | 4.1.3 | AR&AP reject bukti potong + screenshot + komentar                                     | Withholding Tax Receipt Rejected        | 3     | Selesai           | `PATCH /invoices/:id/withholding-taxes/:whtId/reject`, screenshot di riwayat `wht rejected`.              |
 | 4.1.4 | Sales upload ulang bukti potong sampai sesuai                                         | Withholding Tax Verification            | 3     | Selesai           | Endpoint upload yang sama; file lama diganti.                                                              |
 | 4.2   | Sesuai + tanpa PPh, masuk Account Receivable List                                     | PAID & CLEAR                            | 1, 3  | Selesai           | Lunas tanpa PPh 23 / PPh 4(2) langsung `paid & clear`. Status `paid` dihapus. List-nya sendiri report (ditunda). |
@@ -111,7 +111,7 @@ FP / Final Invoice: tax_invoice_status requested ─AR&AP upload FP + file_final
 | 6     | Cancellation request untuk invoice yang belum bayar dan belum request FP              | Invoice cancellation Requested          | 5     | Selesai           | `PATCH /invoices/cancellation-request/:id` (`type` `cancel` / `convert`, alasan, bukti, pilihan debit note) → `cancellation requested`. Keputusan 38–48, U1–U16. |
 | 6.1   | AR&AP approve pembatalan                                                              | Approved by AR & AP                     | 5     | Selesai           | `PATCH /invoices/cancellation-approve/:id` → `cancellation reviewed`; tolak lewat `/cancellation-reject/:id`. |
 | 6.2   | SPV FAT Internal approve pembatalan                                                   | Approved by SPV FAT INT                 | 5     | Selesai           | Endpoint yang sama → `cancellation verified`. |
-| 6.3   | Direktur approve pembatalan                                                           | Approved by Direktur                    | 5     | Selesai           | Endpoint yang sama → invoice `cancelled`; konversi membuat invoice baru 50% (`waiting for payment`); debit note ikut batal kalau dipilih. |
+| 6.3   | Direktur approve pembatalan                                                           | Approved by Direktur                    | 5     | Selesai           | Endpoint yang sama → invoice `cancelled`; konversi membuat invoice baru 50% (`pending`, lalu submit dan approve SPV seperti invoice biasa; ~~`waiting for payment`~~ diubah 2026-12-01, poin 63); debit note ikut batal kalau dipilih. |
 
 ## Progres per poin: Tahapan Cancel Invoice yang Sudah Bayar / Terbit FP
 
@@ -180,12 +180,12 @@ Semua report ditunda. Data yang dibutuhkan report invoice penjualan (pembayaran,
 20. Yang wajib bukti potong: PPh 23 dan PPh 4(2). PP 20 tidak.
 21. Satu bukti potong per jenis PPh.
 22. Bukti potong baru bisa di-upload setelah invoice lunas.
-23. Checklist 10 item verifikasi disimpan ke database. *(Sejak 2026-11-18 setiap item `{ checked, note }`, lihat keputusan 55.)*
+23. Checklist ~~10~~ 14 item verifikasi disimpan ke database. *(Sejak 2026-11-18 setiap item `{ checked, note }`, lihat keputusan 55. Sejak 2026-12-01 14 item, lihat keputusan 68.)*
 24. DPP, tarif, nilai PPh, dan dokumen referensi diambil dari invoice. AR&AP hanya mengisi nomor, masa pajak, dan tanggal bukti potong.
 25. Format masa pajak: `MM-YYYY`.
 26. Penolakan bukti potong wajib minimal 1 screenshot dan komentar.
 27. Invoice lama yang sudah `paid` dipindahkan ke `paid & clear`.
-28. AR & AP hanya bisa menerima bukti potong kalau semua 10 item checklist dicentang; selain itu ditolak. (2026-11-04)
+28. AR & AP hanya bisa menerima bukti potong kalau semua ~~10~~ 14 item checklist (keputusan 68) dicentang; selain itu ditolak. (2026-11-04)
 29. Tarif bukti potong diambil dari master tax saat invoice lunas dan tidak ikut berubah kalau master diubah setelahnya. (2026-11-04)
 30. Invoice dengan PPh 23 dan PPh 4(2) sekaligus butuh dua upload terpisah, masing-masing diverifikasi sendiri. (2026-11-04)
 31. Invoice lama yang `paid` langsung `paid & clear` tanpa menagih bukti potong, walaupun punya PPh. (2026-11-04)
@@ -231,8 +231,8 @@ Semua report ditunda. Data yang dibutuhkan report invoice penjualan (pembayaran,
 ### Checklist bukti potong dengan catatan per item (disepakati dan dikerjakan 2026-11-18)
 
 55. Setiap item checklist disimpan sebagai `{ checked, note }` di kolom JSON `invoice_withholding_taxes.checklist`. ~~Sebelumnya setiap item hanya boolean.~~ Format boolean lama masih diterima di request dan dianggap tanpa catatan. Data lama dikonversi oleh `npm run db:sync-invoice-payments`.
-56. Tolak bukti potong: `checklist` wajib dengan ke-10 item, baik `true` maupun `false`. Catatan wajib untuk item `false`, minimal satu item `false`, dan komentar serta screenshot tetap wajib (keputusan 26). ~~Sebelumnya `checklist` opsional saat tolak.~~
-57. Terima bukti potong: ke-10 item wajib `checked: true` (keputusan 28), catatan per item opsional.
+56. Tolak bukti potong: `checklist` wajib dengan ~~ke-10~~ ke-14 item (keputusan 68), baik `true` maupun `false`. Catatan wajib untuk item `false`, minimal satu item `false`, dan komentar serta screenshot tetap wajib (keputusan 26). ~~Sebelumnya `checklist` opsional saat tolak.~~
+57. Terima bukti potong: ~~ke-10~~ ke-14 item (keputusan 68) wajib `checked: true` (keputusan 28), catatan per item opsional.
 58. Kolom `checklist` hanya menyimpan hasil verifikasi terakhir; checklist yang ditolak tertimpa saat bukti potong berikutnya diverifikasi. Riwayat per penolakan belum disimpan.
 
 ### File di setiap langkah riwayat (disepakati dan dikerjakan 2026-12-01)
@@ -253,6 +253,36 @@ Semua report ditunda. Data yang dibutuhkan report invoice penjualan (pembayaran,
 60. Langkah yang sejak awal menyimpan file langsung di riwayat tetap seperti sebelumnya: `revision requested` (`revision_attachment`), `wht rejected` (`wht_reject_attachment`), dan `paid cancellation rejected` (`paid_cancellation_reject_attachment`).
 61. `GET /invoices/:id` dan detail paid cancellation memuat `attachments` di setiap entri riwayat. Isinya semua file aktif milik entri itu, apa pun category-nya, termasuk ketiga lampiran di poin 60. Alias lama `revision_attachment` dan `wht_reject_attachment` tetap ada supaya frontend yang sudah ada tidak rusak. List invoice tidak memuat file riwayat.
 62. Tidak ada backfill: entri riwayat yang dibuat sebelum 2026-12-01 tidak punya salinan file. Tidak perlu perubahan database (memakai tabel `files` yang sudah ada).
+
+### Invoice hasil konversi mulai dari draft (disepakati dan dikerjakan 2026-12-01)
+
+63. Saat Direktur approve konversi 50%, invoice baru dibuat berstatus `pending` (menggantikan U3). Alurnya sama dengan invoice biasa: AR & AP boleh edit draft lalu submit → `on verification` → SPV FAT Internal approve → `waiting for payment`. Edit draft tidak mengubah `sub_total` 50%, hanya tanggal, jatuh tempo, note, dan centang pajak (pajak dan `total` dihitung ulang). Catatan riwayat `created` invoice baru: "Converted to 50% from invoice …, approved by Director; waiting for AR & AP to submit".
+64. `id_user_approve` invoice baru dikosongkan saat dibuat dan diisi SPV saat approve. ~~Sebelumnya diisi user Direktur yang approve konversi.~~
+65. SPV tetap boleh menolak invoice konversi dengan `tax` (kembali ke AR & AP) maupun `ct/po cancelled` (invoice konversi `cancelled`, tidak ada yang ditagih karena invoice lama juga sudah `cancelled`).
+66. Invoice konversi yang dibuat sebelum 2026-12-01 tidak diubah dan tetap di statusnya sekarang. Tidak perlu perubahan database.
+67. Catatan terbuka (belum dikerjakan): `DELETE /invoices/:id` bisa menonaktifkan invoice di status apa pun, termasuk invoice konversi yang masih `pending`. Kalau terhapus, sisa 50% tidak tertagih.
+
+### Checklist bukti potong 14 item (disepakati dan dikerjakan 2026-12-01)
+
+68. Checklist bukti potong mengikuti daftar terbaru FAT Internal: **14 item**, dengan urutan:
+    1. `receipt_no` (nomor bukti potong)
+    2. `tax_period` (masa pajak)
+    3. `recipient_npwp` (NPWP penerima penghasilan)
+    4. `facility_type` (jenis fasilitas, **baru**)
+    5. `pph_type` (jenis PPh, **baru**)
+    6. `tax_object_code` (kode objek pajak, **baru**)
+    7. `tax_object` (objek pajak, **baru**)
+    8. `dpp`
+    9. `rate` (tarif)
+    10. `amount` (nilai PPh dipotong)
+    11. `reference_date` (tanggal dokumen referensi)
+    12. `reference_no` (nomor dokumen referensi)
+    13. `withholder_npwp` (NPWP pemotong pajak)
+    14. `receipt_date` (tanggal bukti potong)
+
+    ~~Sebelumnya 10 item dengan urutan `recipient_npwp`, `withholder_npwp`, `receipt_no`, `tax_period`, `receipt_date`, `dpp`, `rate`, `amount`, `reference_date`, `reference_no`.~~ Aturan terima/tolak (keputusan 56–57) tetap sama, hanya jumlah itemnya menjadi 14.
+69. Ke-14 item langsung wajib sejak deploy, tanpa masa transisi. Request dengan 10 item ditolak `400` dengan daftar item yang kurang, jadi backend dan frontend perlu dirilis bersamaan.
+70. Data lama tidak di-backfill: bukti potong yang diverifikasi sebelum 2026-12-01 tetap menyimpan checklist 10 item. Tidak perlu perubahan database (kolom `checklist` berupa JSON).
 
 ## Pertanyaan terbuka
 
@@ -310,7 +340,7 @@ Konversi 50% (B):
 
 - **U1. Hasil approve Direktur**: invoice lama menjadi `cancelled` (status akhir), lalu backend otomatis membuat invoice baru bernilai 50%. Tafsiran jawaban no. 1: invoice lama digantikan invoice 50% yang ditagih seperti biasa. Alternatifnya, invoice lama baru batal setelah 50% dibayar.
 - **U2. Nomor invoice baru**: memakai generator nomor yang sama (`GET /invoices/no/documents`), untuk company invoice lama, dengan bulan dan tahun saat Direktur approve. Contoh: `006/INV/TYS/XI/2026` dikonversi menjadi `012/INV/TYS/XI/2026` kalau nomor terakhir 011.
-- **U3. Status invoice baru**: langsung `waiting for payment` (Proforma) dan masuk My Task Sales, tanpa create, submit, dan approve SPV lagi, karena konversinya sudah di-approve AR & AP, SPV, dan Direktur.
+- **U3. Status invoice baru**: ~~langsung `waiting for payment` (Proforma) dan masuk My Task Sales, tanpa create, submit, dan approve SPV lagi, karena konversinya sudah di-approve AR & AP, SPV, dan Direktur.~~ Diubah 2026-12-01 (poin 63): invoice baru dibuat `pending` dan menjalani submit AR & AP serta approve SPV.
 - **U4. Isi invoice baru**: company, customer, CT/PO, termin, mata uang, dan centang pajak disalin dari invoice lama. `sub_total` = 50% (dibulatkan); PPN, PPh, dan `total` dihitung ulang dengan tarif aktif. Tanggal = tanggal approve Direktur. `due_date` mempertahankan selisih hari dari invoice lama (kosong kalau di invoice lama kosong).
 - **U5. Rincian jasa**: `invoice_services` disalin ke invoice baru dengan nilai 50% per baris; selisih pembulatan masuk ke baris terakhir, sehingga jumlahnya sama dengan `sub_total`. Rincian invoice lama tidak berubah. Ini menggantikan keputusan 42.
 - **U6. Hubungan invoice**: kolom baru `invoices.id_invoice_converted_from` di invoice baru. Riwayat invoice lama mencatat nomor invoice baru, dan riwayat invoice baru mencatat nomor invoice lama.
