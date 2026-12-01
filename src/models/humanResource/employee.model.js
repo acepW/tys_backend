@@ -143,6 +143,12 @@ module.exports = (sequelize) => {
   );
 
   Employee.associate = (models) => {
+    // Login account made from the employee (2026-12-01, docs/user-employee-link.md).
+    Employee.hasOne(models.User, {
+      foreignKey: "id_employee",
+      as: "user",
+      constraints: false,
+    });
     Employee.belongsTo(models.Company, {
       foreignKey: "id_company",
       as: "company",

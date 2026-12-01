@@ -144,7 +144,7 @@ Tidak cocok: 400, mis. `Position HR Staff belongs to department 1, not (none)`. 
 
 Di `PUT`, kombinasi hanya dicek kalau salah satu dari ketiganya berubah, jadi data lama yang belum dirapikan tetap bisa diedit field lainnya.
 
-Catatan: aturan **user** (`/api/users`) lebih ketat (posisi wajib; department dan divisi wajib kecuali posisi global). Employee tidak mengikuti aturan itu.
+Catatan: aturan **user** (`/api/users`) lebih ketat (posisi wajib; department dan divisi wajib kecuali posisi global). Employee tidak mengikuti aturan itu, **kecuali** employee yang sudah punya user (sejak 2026-12-01): mengubah penempatannya harus tetap memenuhi aturan user (400 `The employee has a user: ...`), karena user ikut employee. Mengubah nama, company, department, divisi, atau posisi employee ikut mengubah user-nya; menonaktifkan employee ikut menonaktifkan user-nya. Detail: [user-employee-link.md](user-employee-link.md).
 
 ### Kontrak
 

@@ -2,6 +2,7 @@ const jwt = require("jsonwebtoken");
 const userService = require("../services/user.service");
 const positionMenuService = require("../services/position/positionMenu.service");
 const org = require("../services/orgHierarchy");
+const { userDataFromEmployee, loginEmailOf } = require("../services/userEmployee");
 const { successResponse, errorResponse } = require("../utils/response");
 
 // Cookie config
@@ -23,6 +24,17 @@ const generateToken = (payload) => {
     expiresIn: process.env.JWT_EXPIRES_IN || "7d",
   });
 };
+
+// The employee's placement checked as a user's (position required; department and
+// division unless the position is global); errors say they come from the employee.
+async function placementOfEmployee(data) {
+  try {
+    return await org.assertUserPlacement(data);
+  } catch (error) {
+    error.message = `Employee placement: ${error.message}`;
+    throw error;
+  }
+}
 
 class UserController {
   // ─────────────────────────────────────────────
@@ -61,10 +73,11 @@ class UserController {
       }
 
       // Generate token
+      // role is no longer used (2026-12-01). The placement here is refreshed from
+      // the database on every request by authenticate (U6).
       const token = generateToken({
         id: user.id,
         email: user.email,
-        role: user.role,
         id_division: user.id_division,
         id_department: user.id_department,
         id_position: user.id_position,
@@ -208,34 +221,19 @@ class UserController {
 
   /**
    * Create new user — POST /users
+   * Since 2026-12-01 a user is made from an employee (docs/user-employee-link.md):
+   * the body is only { id_employee, password }. Name, login email (office email,
+   * else personal email), company and placement come from the employee. role,
+   * name, email and placement sent in the body are ignored.
    */
   async create(req, res) {
     try {
-      const {
-        is_double_database,
-        id_division,
-        id_department,
-        id_position,
-        email,
-        name,
-        password,
-        role,
-      } = req.body;
+      const { is_double_database, id_employee, password } = req.body || {};
       const isDoubleDatabase = is_double_database !== false;
 
-      // Validation
-      if (!email) return errorResponse(res, "Email is required", 400);
-      if (!name) return errorResponse(res, "Name is required", 400);
+      if (id_employee == null || id_employee === "")
+        return errorResponse(res, "id_employee is required", 400);
       if (!password) return errorResponse(res, "Password is required", 400);
-      if (!role) return errorResponse(res, "Role is required", 400);
-      // Department and division may be empty for a global position (Direktur, ...).
-      const placement = await org.assertUserPlacement({
-        id_department,
-        id_division,
-        id_position,
-      });
-
-      // Password minimum length
       if (password.length < 6) {
         return errorResponse(
           res,
@@ -244,22 +242,33 @@ class UserController {
         );
       }
 
-      // Check duplicate email
+      const employee = await userService.findEmployeeForUser(id_employee);
+      if (await userService.findUserOfEmployee(employee.id))
+        return errorResponse(res, "This employee already has a user", 409);
+      const email = loginEmailOf(employee);
+      if (!email)
+        return errorResponse(res, "The employee has no office or personal email; fill it in the employee first", 400);
+
+      // The employee's placement must fit a user: a position, and a department
+      // and division unless the position is global (Direktur, ...).
+      const fromEmployee = userDataFromEmployee(employee);
+      const placement = await placementOfEmployee(fromEmployee);
+
       const emailExists = await userService.checkEmailExists(
         email,
         null,
         isDoubleDatabase
       );
       if (emailExists) {
-        return errorResponse(res, "Email already exists", 400);
+        return errorResponse(res, `Email ${email} is already used by another user`, 400);
       }
 
       const data = {
+        ...fromEmployee,
         ...placement,
+        id_employee: employee.id,
         email,
-        name,
         password,
-        role,
         is_active: true,
       };
 
@@ -273,6 +282,11 @@ class UserController {
 
   /**
    * Update user — PUT /users/:id
+   * A user linked to an employee takes its name, company and placement from the
+   * employee: those fields are ignored here (U4); the password, login email and
+   * is_active can still change. A user not linked yet is edited as before, and
+   * id_employee links it to an employee, copying the employee's data. role is no
+   * longer accepted (2026-12-01).
    */
   async update(req, res) {
     try {
@@ -282,12 +296,12 @@ class UserController {
         id_division,
         id_department,
         id_position,
+        id_employee,
         email,
         name,
         password,
-        role,
         is_active,
-      } = req.body;
+      } = req.body || {};
       const isDoubleDatabase = is_double_database !== false;
 
       // Check if user exists
@@ -297,18 +311,29 @@ class UserController {
       }
 
       const data = {};
+      const linkTo = id_employee == null || id_employee === "" ? null : Number(id_employee);
+      if (existing.id_employee) {
+        if (linkTo != null && linkTo !== Number(existing.id_employee))
+          return errorResponse(res, "The user is already linked to another employee", 409);
+      } else if (linkTo != null) {
+        // Linking a user made before 2026-12-01: it takes the employee's data.
+        const employee = await userService.findEmployeeForUser(linkTo);
+        if (await userService.findUserOfEmployee(employee.id, id))
+          return errorResponse(res, "This employee already has a user", 409);
+        const fromEmployee = userDataFromEmployee(employee);
+        Object.assign(data, fromEmployee, await placementOfEmployee(fromEmployee), { id_employee: employee.id });
+      } else {
+        // Not linked: department, division and position must fit together once one
+        // of them changes; clearing the position, or the department/division of a
+        // non-global position, is rejected.
+        if (org.changesPlacement(req.body, existing))
+          await org.assertUserPlacement(org.mergePlacement(req.body, existing), existing);
 
-      // Department, division and position must fit together once one of them changes;
-      // clearing the position, or the department/division of a non-global position, is
-      // rejected.
-      if (org.changesPlacement(req.body, existing))
-        await org.assertUserPlacement(org.mergePlacement(req.body, existing), existing);
-
-      // Sent ids are stored as numbers, an empty value as null.
-      for (const [field, value] of Object.entries({ id_division, id_department, id_position }))
-        if (value !== undefined) data[field] = org.toId(value, field, { optional: true });
-      if (name !== undefined) data.name = name;
-      if (role !== undefined) data.role = role;
+        // Sent ids are stored as numbers, an empty value as null.
+        for (const [field, value] of Object.entries({ id_division, id_department, id_position }))
+          if (value !== undefined) data[field] = org.toId(value, field, { optional: true });
+        if (name !== undefined) data.name = name;
+      }
       if (is_active !== undefined) data.is_active = is_active;
 
       if (email !== undefined) {

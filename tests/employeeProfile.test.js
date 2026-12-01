@@ -205,6 +205,7 @@ test("employee single-database update writes to DB1 and reads the DB1 result", a
     [employeeService, "_syncEmployeeLists", employeeService._syncEmployeeLists],
     [employeeService, "_syncFiles", employeeService._syncFiles],
     [employeeService, "getById", employeeService.getById],
+    [models.db1.User, "findOne", models.db1.User.findOne],
   ];
   t.after(() => {
     for (const [object, key, value] of saved) object[key] = value;
@@ -212,6 +213,8 @@ test("employee single-database update writes to DB1 and reads the DB1 result", a
   const calls = [];
   db1.transaction = async () => ({ commit: async () => calls.push("db1 commit") });
   db2.transaction = async () => { throw new Error("DB2 transaction must not start"); };
+  // The name is followed by the employee's user (2026-12-01); this employee has none.
+  models.db1.User.findOne = async ({ where }) => { calls.push(["user lookup", where]); return null; };
   models.db1.Employee.update = async (data) => calls.push(["db1 update", data]);
   models.db2.Employee.update = async () => { throw new Error("DB2 must not be written"); };
   employeeService._syncEmployeeLists = async () => {};
@@ -228,6 +231,7 @@ test("employee single-database update writes to DB1 and reads the DB1 result", a
   assert.deepEqual(result, { id: 42, full_name: "Updated" });
   assert.deepEqual(calls, [
     ["db1 update", { full_name: "Updated" }],
+    ["user lookup", { id_employee: 42 }],
     "db1 commit",
   ]);
 });

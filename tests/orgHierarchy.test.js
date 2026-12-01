@@ -283,7 +283,7 @@ test("a user needs a position, and a department and division unless it is global
 });
 
 // POST/PUT /api/users with the user service stubbed.
-function mockUsers(t, stored = null) {
+function mockUsers(t, stored = null, employees = []) {
   const userService = require("../src/services/user.service");
   const calls = [];
   const originals = {};
@@ -292,6 +292,13 @@ function mockUsers(t, stored = null) {
     findById: async () => (stored ? { ...stored } : null),
     createUser: async (data) => { calls.push(["create", data]); return { id: 50, ...data }; },
     updateUser: async (id, data) => { calls.push(["update", data]); return { id, ...data }; },
+    // Users are made from employees since 2026-12-01.
+    findEmployeeForUser: async (id) => {
+      const employee = employees.find((row) => row.id === Number(id));
+      if (!employee) throw Object.assign(new Error("Employee not found or inactive"), { statusCode: 404 });
+      return employee;
+    },
+    findUserOfEmployee: async () => null,
   };
   for (const [key, value] of Object.entries(stubs)) {
     originals[key] = userService[key];
@@ -314,15 +321,18 @@ const callController = async (method, req) => {
 
 test("POST /users creates a Direktur without department and division", async (t) => {
   mockOrg(t, userMasters());
-  const calls = mockUsers(t);
-  const body = { email: "dir@example.com", name: "Dir", password: "secret1", role: "user" };
-  const res = await callController("create", { body: { ...body, id_position: 3, id_department: "" } });
+  // Since 2026-12-01 the user is made from an employee, whose placement must fit a user.
+  const calls = mockUsers(t, null, [
+    { id: 1, full_name: "Dir", office_email: "dir@example.com", id_position: 3, id_department: null },
+    { id: 2, full_name: "Staff", email: "staff@example.com", id_position: 11 },
+  ]);
+  const res = await callController("create", { body: { id_employee: 1, password: "secret1" } });
   assert.equal(res.statusCode, 201);
   assert.deepEqual(calls.map(([, data]) => [data.id_department, data.id_division, data.id_position]), [[null, null, 3]]);
 
-  const staff = await callController("create", { body: { ...body, id_position: 11 } });
+  const staff = await callController("create", { body: { id_employee: 2, password: "secret1" } });
   assert.equal(staff.statusCode, 400);
-  assert.match(staff.body.message, /Department is required/);
+  assert.match(staff.body.message, /Employee placement: Department is required/);
   assert.equal(calls.length, 1);
 });
 
