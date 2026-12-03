@@ -8,6 +8,7 @@ const { requireApprover } = require("../middleware/approval.middleware");
 router.get("/", authenticate, QuotationController.getAll);
 router.get("/:id", authenticate, QuotationController.getById);
 router.get("/no/documents", authenticate, QuotationController.getNoQuotation);
+router.get("/document-structure/:id", authenticate, QuotationController.getDocumentStructure);
 
 // POST routes
 router.post("/", authenticate, QuotationController.create);

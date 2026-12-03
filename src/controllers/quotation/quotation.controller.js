@@ -1,4 +1,5 @@
 const quotationService = require("../../services/quotation/quotation.service");
+const documentStructureService = require("../../services/quotation/quotationDocumentStructure.service");
 const { successResponse, errorResponse } = require("../../utils/response");
 const { Op } = require("sequelize");
 const approvalAccess = require("../../services/approvalFlow/approvalAccess.service");
@@ -308,6 +309,28 @@ class QuotationController {
       );
     } catch (error) {
       return errorResponse(res, error.message);
+    }
+  }
+
+  /**
+   * Get the document tree of a quotation (contract, addendum, pre order,
+   * invoice, debit note)
+   */
+  async getDocumentStructure(req, res) {
+    try {
+      const isDoubleDatabase = req.query.is_double_database !== "false";
+      const structure = await documentStructureService.get(
+        req.params.id,
+        isDoubleDatabase,
+      );
+
+      return successResponse(
+        res,
+        structure,
+        "Quotation document structure retrieved successfully",
+      );
+    } catch (error) {
+      return errorResponse(res, error.message, error.statusCode || 500);
     }
   }
 
