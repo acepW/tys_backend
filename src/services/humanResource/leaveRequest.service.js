@@ -6,14 +6,19 @@ const {
   mirrorUpdate,
   syncFiles,
 } = require("../procurement/shared");
+const { Op } = require("sequelize");
+const { STAGES } = require("../../models/humanResource/leaveRequest.model");
+const attendanceService = require("./attendance.service");
+const { addDays } = require("../../utils/attendanceRecap");
 const {
-  STAGES,
-  HR_DECISION_TYPES,
-} = require("../../models/humanResource/leaveRequest.model");
+  leaveTotalHours,
+  minutesOfTime,
+  planLeavePeriod,
+} = require("../../utils/leavePeriod");
 
+// `type` is not taken from the client: it is copied from the leave type master.
 const FIELDS = [
   "id_employee",
-  "type",
   "start_date",
   "end_date",
   "duration",
@@ -56,19 +61,18 @@ function dayCount(startDate, endDate) {
   return Math.round((end - start) / 86400000) + 1;
 }
 
-// Minutes since midnight of an HH:mm or HH:mm:ss time.
-function minutesOf(time) {
-  const [hours, minutes, seconds = 0] = String(time).split(":").map(Number);
-  return hours * 60 + minutes + seconds / 60;
-}
-
-// start_time and end_time are optional but go together, with end_time later.
-function checkTimes(startTime, endTime) {
-  if ((startTime == null) !== (endTime == null))
-    fail("start_time and end_time must be sent together");
-  if (startTime != null && minutesOf(endTime) <= minutesOf(startTime))
+// Both times are required. start_time is on the first day and end_time on the
+// last day, so end_time only has to be later on a one-day leave.
+function checkTimes(startDate, endDate, startTime, endTime) {
+  if (startTime == null || endTime == null)
+    fail("start_time and end_time are required");
+  if (startDate === endDate && minutesOfTime(endTime) <= minutesOfTime(startTime))
     fail("end_time must be after start_time");
 }
+
+// Holidays and work schedules looked up for a leave starting on startDate.
+// The window reaches far enough for the longest fixed leave (months).
+const LOOKAHEAD_DAYS = 400;
 
 class LeaveRequestService {
   includes() {
@@ -79,6 +83,8 @@ class LeaveRequestService {
         as: "employee",
         attributes: ["id", "employee_code", "full_name"],
       },
+      { model: db.LeaveType, as: "leave_type", required: false },
+      { model: db.LeaveType, as: "hr_decision_leave_type", required: false },
       { model: db.Department, as: "department", required: false },
       {
         model: db.User,
@@ -168,15 +174,109 @@ class LeaveRequestService {
     return employee.id_department ?? null;
   }
 
+  /**
+   * Active leave type chosen by id. While the frontend moves to ids, a `type`
+   * equal to a type's name is still accepted when no id is sent.
+   */
+  async resolveLeaveType({ idLeaveType, name, field = "id_leave_type" }, t1) {
+    let leaveType = null;
+    if (idLeaveType !== undefined && idLeaveType !== null) {
+      leaveType = await models.db1.LeaveType.findByPk(idLeaveType, { transaction: t1 });
+      if (!leaveType) fail(`Leave type ${idLeaveType} not found`);
+    } else if (name !== undefined && name !== null && String(name).trim()) {
+      leaveType = await models.db1.LeaveType.findOne({
+        where: { name: String(name).trim() },
+        transaction: t1,
+      });
+      if (!leaveType) fail(`Leave type "${String(name).trim()}" not found; send ${field}`);
+    } else {
+      fail(`${field} is required`);
+    }
+    if (!leaveType.is_active) fail(`Leave type "${leaveType.name}" is inactive`);
+    return leaveType;
+  }
+
+  // Holidays (category "holiday") and work schedules from startDate onward.
+  async periodContext(startDate, endDate, t1) {
+    const lookahead = addDays(startDate, LOOKAHEAD_DAYS);
+    const until = endDate && endDate > lookahead ? endDate : lookahead;
+    const holidays = await models.db1.Holiday.findAll({
+      where: { category: "holiday", holiday_date: { [Op.between]: [startDate, until] } },
+      attributes: ["holiday_date"],
+      raw: true,
+      transaction: t1,
+    });
+    const schedules = await models.db1.WorkSchedule.findAll({
+      where: {
+        is_default: true,
+        is_active: true,
+        effective_start_date: { [Op.lte]: until },
+        [Op.or]: [
+          { effective_end_date: null },
+          { effective_end_date: { [Op.gte]: startDate } },
+        ],
+      },
+      raw: true,
+      transaction: t1,
+    });
+    return {
+      holidays: new Set(holidays.map((holiday) => holiday.holiday_date)),
+      schedules,
+    };
+  }
+
+  /**
+   * End date, duration and total hours of a leave. A fixed type sets the end
+   * date and duration itself. total_hours is the sent value, or counted from
+   * the work schedule when not sent.
+   */
+  async planPeriod(leaveType, values, t1) {
+    if (!values.start_date) fail("start_date is required");
+    if (!values.end_date && !(leaveType?.fixed_months || leaveType?.fixed_days))
+      fail("end_date is required");
+    const { holidays, schedules } = await this.periodContext(
+      values.start_date,
+      values.end_date,
+      t1,
+    );
+    const period = planLeavePeriod({
+      leaveType,
+      startDate: values.start_date,
+      endDate: values.end_date,
+      duration: values.duration,
+      holidays,
+    });
+    if (period.error) fail(period.error);
+    checkTimes(values.start_date, period.end_date, values.start_time, values.end_time);
+    const totalHours =
+      values.total_hours ??
+      leaveTotalHours(
+        {
+          start_date: values.start_date,
+          end_date: period.end_date,
+          start_time: values.start_time,
+          end_time: values.end_time,
+        },
+        schedules,
+        holidays,
+      );
+    return { end_date: period.end_date, duration: period.duration, total_hours: totalHours };
+  }
+
   async create(input, userId, isDoubleDatabase = true) {
     const id = await withTransactions(isDoubleDatabase, async (t1, t2) => {
       const data = pick(input);
-      data.duration ??= dayCount(data.start_date, data.end_date);
-      checkTimes(data.start_time, data.end_time);
+      const leaveType = await this.resolveLeaveType(
+        { idLeaveType: input.id_leave_type, name: input.type },
+        t1,
+      );
+      Object.assign(data, await this.planPeriod(leaveType, data, t1));
       const request = await mirrorCreate(
         "LeaveRequest",
         {
           ...data,
+          id_leave_type: leaveType.id,
+          type: leaveType.name,
           id_department: await this.employeeDepartment(data.id_employee, t1),
           id_user_request: userId,
           status: "request supervisor",
@@ -200,18 +300,51 @@ class LeaveRequestService {
       if (request.id_user_request !== userId)
         fail("Only the creator can edit this leave request", 403);
       const data = pick(input);
-      const startDate = data.start_date ?? request.start_date;
-      const endDate = data.end_date ?? request.end_date;
-      if (endDate < startDate) fail("end_date must not be before start_date");
-      if (
-        data.duration === undefined &&
-        (data.start_date !== undefined || data.end_date !== undefined)
-      )
-        data.duration = dayCount(startDate, endDate);
-      const startTime =
-        data.start_time !== undefined ? data.start_time : request.start_time;
-      const endTime = data.end_time !== undefined ? data.end_time : request.end_time;
-      checkTimes(startTime, endTime);
+      const typeChanged =
+        input.id_leave_type !== undefined || input.type !== undefined;
+      let leaveType = null;
+      if (typeChanged) {
+        leaveType = await this.resolveLeaveType(
+          { idLeaveType: input.id_leave_type, name: input.type },
+          t1,
+        );
+        data.id_leave_type = leaveType.id;
+        data.type = leaveType.name;
+      } else if (request.id_leave_type) {
+        leaveType = await models.db1.LeaveType.findByPk(request.id_leave_type, {
+          transaction: t1,
+        });
+      }
+
+      const sent = (field) => data[field] !== undefined;
+      const datesChanged = typeChanged || sent("start_date") || sent("end_date");
+      const hoursChanged = datesChanged || sent("start_time") || sent("end_time");
+      if (hoursChanged || sent("duration") || sent("total_hours")) {
+        const current = (field) => (sent(field) ? data[field] : request[field]);
+        const period = await this.planPeriod(
+          leaveType,
+          {
+            start_date: current("start_date"),
+            end_date: current("end_date"),
+            // A manual duration survives edits that keep the dates.
+            duration: sent("duration")
+              ? data.duration
+              : datesChanged
+                ? undefined
+                : request.duration,
+            start_time: current("start_time"),
+            end_time: current("end_time"),
+            // Hours are counted again when dates or times change, unless sent.
+            total_hours: sent("total_hours")
+              ? data.total_hours
+              : hoursChanged
+                ? undefined
+                : request.total_hours,
+          },
+          t1,
+        );
+        Object.assign(data, period);
+      }
       if (data.id_employee !== undefined)
         data.id_department = await this.employeeDepartment(data.id_employee, t1);
       await mirrorUpdate("LeaveRequest", id, data, t1, t2);
@@ -269,6 +402,8 @@ class LeaveRequestService {
       )
         update.status = "request doctor letter";
       await mirrorUpdate("LeaveRequest", id, update, t1, t2);
+      // An approved leave goes into attendance in the same transactions.
+      if (update.status === "approved") await attendanceService.applyLeave(request, t1, t2);
       const action = decision === "approve" ? "approved" : "rejected";
       await this.addProgress(id, userId, `${action} ${stage}`, note, t1, t2);
     });
@@ -302,22 +437,33 @@ class LeaveRequestService {
 
   // Admin/SPV HR verifies the doctor's letter the requester uploaded; nothing is
   // uploaded here. HR also records the leave type it settles on
-  // (hr_decision_type), since it can differ from the requested type, which is
-  // kept. The request becomes approved.
+  // (id_hr_decision_leave_type, any active type of the master), since it can
+  // differ from the requested type, which is kept. The request becomes approved.
   async verifyHr(id, userId, data = {}, isDoubleDatabase = true) {
-    if (!HR_DECISION_TYPES.includes(data.hr_decision_type))
-      fail(`hr_decision_type must be one of: ${HR_DECISION_TYPES.join(", ")}`);
     await withTransactions(isDoubleDatabase, async (t1, t2) => {
       const request = await this.lock(id, t1);
       if (request.status !== "request verification hr")
         fail(`Action is not allowed from status "${request.status}"`, 409);
+      const decided = await this.resolveLeaveType(
+        {
+          idLeaveType: data.id_hr_decision_leave_type,
+          name: data.hr_decision_type,
+          field: "id_hr_decision_leave_type",
+        },
+        t1,
+      );
       await mirrorUpdate(
         "LeaveRequest",
         id,
-        { status: "approved", hr_decision_type: data.hr_decision_type },
+        {
+          status: "approved",
+          id_hr_decision_leave_type: decided.id,
+          hr_decision_type: decided.name,
+        },
         t1,
         t2,
       );
+      await attendanceService.applyLeave(request, t1, t2);
       await this.addProgress(id, userId, "verified hr", data.note, t1, t2);
     });
     return this.getById(id);

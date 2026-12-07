@@ -6,6 +6,7 @@
   "scripts": {
     "test": "node --test",
     "db:sync-attendance": "node scripts/sync-attendance-models.js",
+    "db:sync-attendance-late-overtime": "node scripts/sync-attendance-late-overtime.js",
     "db:sync-employee-profile": "node scripts/sync-employee-profile.js",
     "db:sync-hr": "node scripts/sync-hr-models.js",
     "db:sync-ga-purchase-order": "node scripts/sync-ga-purchase-order-receiving.js",
@@ -20,6 +21,8 @@
     "db:sync-inventory-movement": "node scripts/sync-inventory-movement.js",
     "db:sync-leave-request-sick-letter": "node scripts/sync-leave-request-sick-letter.js",
     "db:sync-leave-request-fields": "node scripts/sync-leave-request-fields.js",
+    "db:sync-leave-types": "node scripts/sync-leave-types.js",
+    "db:seed-attendance-dummy": "node scripts/seed-attendance-dummy.js",
     "db:sync-recruitment": "node scripts/sync-recruitment-models.js",
     "db:sync-recruitment-interview": "node scripts/sync-recruitment-interview.js",
     "db:sync-recruitment-offering": "node scripts/sync-recruitment-offering.js",

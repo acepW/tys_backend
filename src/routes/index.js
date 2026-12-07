@@ -30,6 +30,7 @@ const holidayRoutes = require("./holiday.route");
 const workScheduleRoutes = require("./workSchedule.route");
 const evaluationRoutes = require("./evaluation.route");
 const leaveRequestRoutes = require("./leaveRequest.route");
+const leaveTypeRoutes = require("./leaveType.route");
 
 //service pricing
 const servicePricingRoutes = require("./servicePricing.route");
@@ -108,6 +109,7 @@ router.use("/holidays", holidayRoutes);
 router.use("/work-schedules", workScheduleRoutes);
 router.use("/evaluations", evaluationRoutes);
 router.use("/leave-requests", leaveRequestRoutes);
+router.use("/leave-types", leaveTypeRoutes);
 
 //service pricing
 router.use("/service-pricing", servicePricingRoutes);
@@ -194,6 +196,7 @@ router.get("/", (req, res) => {
       workSchedules: "/api/work-schedules",
       evaluations: "/api/evaluations",
       leaveRequests: "/api/leave-requests",
+      leaveTypes: "/api/leave-types",
 
       //service pricing
       servicePricing: "/api/service-pricing",

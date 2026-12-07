@@ -40,6 +40,7 @@ const HolidayModel = require("./humanResource/holiday.model");
 const WorkScheduleModel = require("./humanResource/workSchedule.model");
 const EvaluationModel = require("./humanResource/evaluation.model");
 const LeaveRequestModel = require("./humanResource/leaveRequest.model");
+const LeaveTypeModel = require("./humanResource/leaveType.model");
 const LeaveRequestVerificationProgressModel = require("./humanResource/leaveRequestVerificationProgress.model");
 const RecruitmentRequestModel = require("./humanResource/recruitment/recruitmentRequest.model");
 const RecruitmentRequestRevisionModel = require("./humanResource/recruitment/recruitmentRequestRevision.model");
@@ -229,6 +230,7 @@ const initializeModels = (sequelize) => {
     WorkSchedule: WorkScheduleModel(sequelize),
     Evaluation: EvaluationModel(sequelize),
     LeaveRequest: LeaveRequestModel(sequelize),
+    LeaveType: LeaveTypeModel(sequelize),
     LeaveRequestVerificationProgress: LeaveRequestVerificationProgressModel(sequelize),
     RecruitmentRequest: RecruitmentRequestModel(sequelize),
     RecruitmentRequestRevision: RecruitmentRequestRevisionModel(sequelize),
