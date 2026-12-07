@@ -14,7 +14,8 @@ const STATUSES = [
 ];
 // doctor letter = surat keterangan dokter (SKD), referral letter = surat rujukan.
 const SICK_LETTER_STATUSES = ["doctor letter", "referral letter"];
-// Leave type HR settles on at verification; the requested type is kept as is.
+// Removed 2026-12-07: HR now picks any active leave type from the leave_types
+// master (id_hr_decision_leave_type). Kept for scripts that read old data.
 const HR_DECISION_TYPES = ["Sick Leave", "Unpaid Leave", "Annual Leave"];
 
 module.exports = (sequelize) => {
@@ -40,10 +41,17 @@ module.exports = (sequelize) => {
         references: { model: "users", key: "id" },
         comment: "User who submitted the request",
       },
+      id_leave_type: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        references: { model: "leave_types", key: "id" },
+        comment:
+          "Requested leave type; required on new requests, NULL on old ones that matched no type",
+      },
       type: {
         type: DataTypes.STRING(100),
         allowNull: false,
-        comment: "Leave type, e.g. sick, personal",
+        comment: "Requested leave type name, copied from leave_types.name (free text before 2026-12-07)",
       },
       start_date: { type: DataTypes.DATEONLY, allowNull: false },
       end_date: { type: DataTypes.DATEONLY, allowNull: false },
@@ -86,11 +94,17 @@ module.exports = (sequelize) => {
         comment:
           "Optional letter chosen on create: doctor letter (SKD) or referral letter; a referral letter needs the SKD after the director",
       },
+      id_hr_decision_leave_type: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        references: { model: "leave_types", key: "id" },
+        comment: "Leave type decided by HR at verification (referral letter flow)",
+      },
       hr_decision_type: {
-        type: DataTypes.ENUM(...HR_DECISION_TYPES),
+        type: DataTypes.STRING(100),
         allowNull: true,
         comment:
-          "Leave type decided by HR at verification; type keeps what was requested",
+          "Name of the leave type decided by HR at verification; type keeps what was requested",
       },
       status: {
         type: DataTypes.ENUM(...STATUSES),
@@ -118,6 +132,14 @@ module.exports = (sequelize) => {
     LeaveRequest.belongsTo(models.Employee, {
       foreignKey: "id_employee",
       as: "employee",
+    });
+    LeaveRequest.belongsTo(models.LeaveType, {
+      foreignKey: "id_leave_type",
+      as: "leave_type",
+    });
+    LeaveRequest.belongsTo(models.LeaveType, {
+      foreignKey: "id_hr_decision_leave_type",
+      as: "hr_decision_leave_type",
     });
     LeaveRequest.belongsTo(models.Department, {
       foreignKey: "id_department",

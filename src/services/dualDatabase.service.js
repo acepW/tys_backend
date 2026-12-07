@@ -57,9 +57,9 @@ class DualDatabaseService {
         await transaction1.commit();
 
         console.log(
-          `✅ Created ${this.modelName} in DB2 only with ID: ${result1.id}`
+          `✅ Created ${this.modelName} in DB1 only with ID: ${result1.id}`
         );
-        return result2.toJSON();
+        return result1.toJSON();
       }
     } catch (error) {
       // Rollback transactions if any error occurs

@@ -36,7 +36,6 @@ class ZktecoProtocolController {
 
   async receiveData(req, res) {
     try {
-      console.log(req);
       const serialNumber = getSerialNumber(req);
       if (!serialNumber) return sendText(res, 400, "ERROR: SN is required");
       const table = String(req.query.table || "ATTLOG").toUpperCase();

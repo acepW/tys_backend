@@ -31,8 +31,78 @@ module.exports = (sequelize) => {
         allowNull: false,
         defaultValue: 0,
       },
+      id_work_schedule: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        comment:
+          "Work schedule version used for late/overtime; NULL when no schedule covers the date",
+      },
+      is_holiday: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
+        comment:
+          "Date is in holidays (category holiday): no late/early leave, all worked time is overtime",
+      },
+      late_minutes: {
+        type: DataTypes.INTEGER,
+        allowNull: false,
+        defaultValue: 0,
+        comment: "Minutes the first check-in is after the scheduled check-in time",
+      },
+      early_leave_minutes: {
+        type: DataTypes.INTEGER,
+        allowNull: false,
+        defaultValue: 0,
+        comment: "Minutes the last check-out is before the scheduled check-out time",
+      },
+      overtime_minutes: {
+        type: DataTypes.INTEGER,
+        allowNull: false,
+        defaultValue: 0,
+        comment: "Raw minutes from the scheduled check-out time to the last exit punch",
+      },
+      overtime_hours: {
+        type: DataTypes.DECIMAL(5, 1),
+        allowNull: false,
+        defaultValue: 0,
+        comment: "overtime_minutes rounded down to 30-minute blocks, in hours",
+      },
+      id_leave_request: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        comment: "Approved leave request covering this date (the earliest when there are several)",
+      },
+      id_leave_type: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        comment: "Leave type used for attendance: HR's decision, else the requested type",
+      },
+      leave_start_time: {
+        type: DataTypes.TIME,
+        allowNull: true,
+        comment: "Local start of the leave on this date",
+      },
+      leave_end_time: {
+        type: DataTypes.TIME,
+        allowNull: true,
+        comment: "Local end of the leave on this date",
+      },
+      leave_minutes: {
+        type: DataTypes.INTEGER,
+        allowNull: false,
+        defaultValue: 0,
+        comment: "Leave minutes on this date",
+      },
+      is_full_day_leave: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
+        comment: "Leave covers the whole scheduled working day",
+      },
       status: {
-        type: DataTypes.ENUM("present", "incomplete"),
+        // leave: approved leave and no punches (since 2026-12-07)
+        type: DataTypes.ENUM("present", "incomplete", "leave"),
         allowNull: false,
         defaultValue: "incomplete",
       },
@@ -58,6 +128,21 @@ module.exports = (sequelize) => {
       as: "employee",
       onDelete: "RESTRICT",
       onUpdate: "CASCADE",
+    });
+    Attendance.belongsTo(models.WorkSchedule, {
+      foreignKey: "id_work_schedule",
+      as: "work_schedule",
+      constraints: false,
+    });
+    Attendance.belongsTo(models.LeaveRequest, {
+      foreignKey: "id_leave_request",
+      as: "leave_request",
+      constraints: false,
+    });
+    Attendance.belongsTo(models.LeaveType, {
+      foreignKey: "id_leave_type",
+      as: "leave_type",
+      constraints: false,
     });
   };
 

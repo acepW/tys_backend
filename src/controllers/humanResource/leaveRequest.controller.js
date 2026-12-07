@@ -25,13 +25,22 @@ function validate(body, partial = false) {
     const id = Number(body.id_employee);
     if (!Number.isInteger(id) || id <= 0) return "id_employee must be a positive integer";
   }
-  if (has("type")) {
-    const type = String(body.type ?? "").trim();
-    if (!type) return "type is required";
-    if (type.length > 100) return "type must not exceed 100 characters";
+  // id_leave_type is required on create. Until the frontend sends ids, a `type`
+  // equal to a leave type's name is accepted instead (deprecated).
+  if (body.id_leave_type !== undefined && body.id_leave_type !== null) {
+    const id = Number(body.id_leave_type);
+    if (!Number.isInteger(id) || id <= 0) return "id_leave_type must be a positive integer";
+  } else if (!partial && !String(body.type ?? "").trim()) {
+    return "id_leave_type is required";
   }
-  for (const field of ["start_date", "end_date"])
-    if (has(field) && !isValidDateOnly(body[field])) return `${field} must use YYYY-MM-DD format`;
+  if (body.type !== undefined && body.type !== null) {
+    if (typeof body.type !== "string") return "type must be a string";
+    if (body.type.length > 100) return "type must not exceed 100 characters";
+  }
+  // end_date is optional for fixed leave types: the backend sets it.
+  if (has("start_date") && !isValidDateOnly(body.start_date)) return "start_date must use YYYY-MM-DD format";
+  if (body.end_date !== undefined && body.end_date !== null && !isValidDateOnly(body.end_date))
+    return "end_date must use YYYY-MM-DD format";
   if (body.start_date && body.end_date && body.end_date < body.start_date)
     return "end_date must not be before start_date";
   if (body.duration !== undefined && body.duration !== null) {
@@ -39,8 +48,12 @@ function validate(body, partial = false) {
     if (body.duration === "" || !Number.isFinite(duration) || duration <= 0)
       return "duration must be a positive number";
   }
-  for (const field of ["start_time", "end_time"])
-    if (body[field] != null && !TIME_FORMAT.test(body[field])) return `${field} must use HH:mm format`;
+  // Times are required: start_time on the first day, end_time on the last day.
+  for (const field of ["start_time", "end_time"]) {
+    if (!has(field)) continue;
+    if (body[field] == null || body[field] === "") return "start_time and end_time are required";
+    if (!TIME_FORMAT.test(body[field])) return `${field} must use HH:mm format`;
+  }
   if (body.total_hours !== undefined && body.total_hours !== null) {
     const hours = Number(body.total_hours);
     if (body.total_hours === "" || !Number.isFinite(hours) || hours <= 0)
@@ -66,7 +79,7 @@ class LeaveRequestController {
     try {
       const query = req.query || {};
       const where = {};
-      for (const key of ["id_employee", "id_department", "status", "type"])
+      for (const key of ["id_employee", "id_department", "id_leave_type", "status", "type"])
         if (query[key]) where[key] = query[key];
       if (query.search) where.reason = { [Op.like]: `%${query.search}%` };
       return successResponse(res, await service.getAll(where, Number(query.page) || null, Number(query.limit) || null),
