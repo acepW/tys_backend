@@ -4,17 +4,17 @@ const { successResponse, errorResponse } = require("../../utils/response");
 const { isValidDateOnly } = require("../../utils/holidayCalendar");
 const { daysInRange } = require("../../utils/attendanceRecap");
 
-// One payroll month. Also keeps a recalculation inside a single, reasonably
-// short transaction.
-const MAX_RANGE_DAYS = 31;
+// One payroll month: keeps a recalculation inside a single, reasonably short
+// transaction. The recap only reads, so its range is free.
+const MAX_RECALCULATE_DAYS = 31;
 
-const validateDateRange = (dateFrom, dateTo) => {
+const validateDateRange = (dateFrom, dateTo, maxDays = null) => {
   if (!isValidDateOnly(dateFrom) || !isValidDateOnly(dateTo)) {
     return "date_from and date_to must use YYYY-MM-DD format";
   }
   if (dateFrom > dateTo) return "date_from must not be after date_to";
-  if (daysInRange(dateFrom, dateTo) > MAX_RANGE_DAYS) {
-    return `date range must not exceed ${MAX_RANGE_DAYS} days`;
+  if (maxDays && daysInRange(dateFrom, dateTo) > maxDays) {
+    return `date range must not exceed ${maxDays} days`;
   }
   return null;
 };
@@ -85,7 +85,7 @@ class AttendanceController {
   async recalculate(req, res) {
     try {
       const { date_from: dateFrom, date_to: dateTo, id_employee } = req.body || {};
-      const rangeError = validateDateRange(dateFrom, dateTo);
+      const rangeError = validateDateRange(dateFrom, dateTo, MAX_RECALCULATE_DAYS);
       if (rangeError) return errorResponse(res, rangeError, 400);
       const { value: employeeId, error } = optionalPositiveInteger(
         id_employee,
