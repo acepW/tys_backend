@@ -86,7 +86,7 @@ Tanggal yang ada di tabel `holidays` dengan kategori `holiday` (termasuk Sabtu/M
 
 ### U2: Rekap per karyawan per periode
 
-`GET /api/attendances/recap?date_from=2026-11-01&date_to=2026-11-30` (maksimal 31 hari). Filter opsional: `id_employee`, `id_company`, `id_department`, `search` (nama, kode karyawan, device user id), `page`, `limit`. Yang ditampilkan adalah semua karyawan yang bekerja di periode itu, termasuk yang `termination_date`-nya jatuh di dalam periode.
+`GET /api/attendances/recap?date_from=2026-11-01&date_to=2026-11-30`. ~~Maksimal 31 hari~~ (dihapus 2026-12-08): rentang tanggal rekap sekarang bebas, misalnya `date_from=2026-01-01&date_to=2026-12-31`; yang dicek hanya format `YYYY-MM-DD` dan `date_from` tidak boleh setelah `date_to`. Batas 31 hari tetap berlaku untuk hitung ulang (`POST /api/attendances/recalculate`). Filter opsional: `id_employee`, `id_company`, `id_department`, `search` (nama, kode karyawan, device user id), `page`, `limit`. Yang ditampilkan adalah semua karyawan yang bekerja di periode itu, termasuk yang `termination_date`-nya jatuh di dalam periode.
 
 | Field | Isi |
 | ----- | --- |
