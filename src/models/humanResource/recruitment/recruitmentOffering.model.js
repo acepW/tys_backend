@@ -7,6 +7,10 @@ const { approvalColumns, candidateColumns, associate, tableOptions } = require("
 // final. Each answer sets the candidate's hiring status (R16). job_title,
 // id_department, birth data and address default to the candidate's; the salary to
 // the user interview's recommendation (R14).
+// Since 2026-12-09 (R22): id_level too (default the candidate's); job_title,
+// id_department and id_level changed here change the candidate's, and the salary
+// the recommendation it came from. The documents (signed offering letter, KTP,
+// NPWP) are uploaded with the "accepted by candidate" answer, not on create/edit.
 // pending / approve / reject are kept for offerings made before; the migration
 // moved them (R17).
 const OFFERING_DOCUMENT_STATUSES = ["issued", "pending", "approve", "reject"];
@@ -32,6 +36,12 @@ module.exports = (sequelize) => {
         type: DataTypes.INTEGER,
         allowNull: true,
         references: { model: "departments", key: "id" },
+      },
+      id_level: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        references: { model: "levels", key: "id" },
+        comment: "Level (master levels), default the candidate's; since 2026-12-09",
       },
       effective_date: {
         type: DataTypes.DATEONLY,
@@ -66,6 +76,7 @@ module.exports = (sequelize) => {
       foreignKey: "id_department",
       as: "department",
     });
+    RecruitmentOffering.belongsTo(models.Level, { foreignKey: "id_level", as: "level" });
     RecruitmentOffering.belongsTo(models.User, {
       foreignKey: "id_user_offering_status",
       as: "user_offering_status",

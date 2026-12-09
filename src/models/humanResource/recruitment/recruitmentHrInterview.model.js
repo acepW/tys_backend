@@ -1,5 +1,6 @@
 const { DataTypes } = require("sequelize");
 const { approvalColumns, candidateColumns, associate, tableOptions } = require("./common");
+const { CANDIDATE_LEVELS } = require("./recruitmentUserInterview.model");
 
 // HR interview (2026-11-24, docs/recruitment-interview-requirement.md bagian 3):
 // HR schedules it (scheduled), then after the interview fills the attendance and,
@@ -45,6 +46,24 @@ module.exports = (sequelize) => {
         type: DataTypes.ENUM(...HR_RECOMMENDATIONS),
         allowNull: true,
         comment: "Direkomendasikan / Tidak Direkomendasikan, when the candidate attended",
+      },
+      // Header of the interview reports (since 2026-12-09, R21): filled by HR with the
+      // report when the candidate attended; the user interview starts from it. Not
+      // the master level (id_level) of the candidate / request.
+      candidate_level: {
+        type: DataTypes.ENUM(...CANDIDATE_LEVELS),
+        allowNull: true,
+        comment: "Level kandidat: Junior / Senior (not id_level); may be changed from the user interview",
+      },
+      mandarin_required: {
+        type: DataTypes.BOOLEAN,
+        allowNull: true,
+        comment: "Persyaratan Mandarin: Wajib; copied to the user interview",
+      },
+      leadership_required: {
+        type: DataTypes.BOOLEAN,
+        allowNull: true,
+        comment: "Leadership: Wajib; copied to the user interview",
       },
       description: { type: DataTypes.TEXT, allowNull: true, comment: "Deskripsi of the report" },
       strengths: { type: DataTypes.TEXT("long"), allowNull: true, comment: "Kelebihan (rich text HTML), when the candidate attended" },

@@ -2,6 +2,7 @@ const { Op } = require("sequelize");
 const recruitment = require("../../services/humanResource/recruitment/recruitment.service");
 const approvalAccess = require("../../services/approvalFlow/approvalAccess.service");
 const reportItemService = require("../../services/humanResource/recruitment/reportItem.service");
+const reportTemplateService = require("../../services/humanResource/recruitment/reportTemplate.service");
 const { successResponse, errorResponse } = require("../../utils/response");
 
 function respondError(res, error) {
@@ -157,8 +158,18 @@ async function myUserInterviews(req, res) {
 async function setOfferingStatus(req, res) {
   try {
     const body = req.body || {};
+    // Accepted by candidate comes with the documents (files_offering_letter, files_ktp, files_npwp).
     return successResponse(res, await recruitment.offering.setStatus(req.params.id, body.offering_status, req.user.id,
-      body.note, body.is_double_database !== false), "Offering status saved");
+      body.note, body.is_double_database !== false, body), "Offering status saved");
+  } catch (error) { return respondError(res, error); }
+}
+
+// Replaces the documents of an accepted offering letter until the contract exists.
+async function updateOfferingDocuments(req, res) {
+  try {
+    const body = req.body || {};
+    return successResponse(res, await recruitment.offering.updateDocuments(req.params.id, body, req.user.id,
+      body.is_double_database !== false), "Offering documents saved");
   } catch (error) { return respondError(res, error); }
 }
 
@@ -186,12 +197,23 @@ const reportItems = {
   async list(req, res) {
     try {
       const includeInactive = String(req.query?.include_inactive) === "true";
-      return successResponse(res, await reportItemService.list({ includeInactive, interviewType: req.query?.interview_type }));
+      return successResponse(res, await reportItemService.list({
+        includeInactive,
+        interviewType: req.query?.interview_type,
+        idTemplate: req.query?.id_template,
+      }));
     } catch (error) { return respondError(res, error); }
   },
   async form(req, res) {
     try {
-      return successResponse(res, await reportItemService.form(req.query?.interview_type || "hr"));
+      // The template of id_template, else of the position (id_position or the
+      // candidate's, id_recruitment_candidate), else the default (since 2026-12-09).
+      const query = req.query || {};
+      return successResponse(res, await reportItemService.form(query.interview_type || "hr", {
+        idTemplate: query.id_template,
+        idPosition: query.id_position,
+        idCandidate: query.id_recruitment_candidate,
+      }));
     } catch (error) { return respondError(res, error); }
   },
   async create(req, res) {
@@ -209,6 +231,49 @@ const reportItems = {
     try {
       return successResponse(res, await reportItemService.deactivate(req.params.id, req.query?.is_double_database !== "false"),
         "Report item deactivated");
+    } catch (error) { return respondError(res, error); }
+  },
+};
+
+// Templates of the interview report forms per position (since 2026-12-09).
+const reportTemplates = {
+  async list(req, res) {
+    try {
+      const query = req.query || {};
+      return successResponse(res, await reportTemplateService.list({
+        interviewType: query.interview_type,
+        idPosition: query.id_position,
+        search: query.search,
+        includeInactive: String(query.include_inactive) === "true",
+      }));
+    } catch (error) { return respondError(res, error); }
+  },
+  async getById(req, res) {
+    try {
+      return successResponse(res, await reportTemplateService.getById(req.params.id));
+    } catch (error) { return respondError(res, error); }
+  },
+  async create(req, res) {
+    try {
+      return successResponse(res, await reportTemplateService.create(req.body || {}, isDoubleBody(req)), "Report template created", 201);
+    } catch (error) { return respondError(res, error); }
+  },
+  async update(req, res) {
+    try {
+      return successResponse(res, await reportTemplateService.update(req.params.id, req.body || {}, isDoubleBody(req)),
+        "Report template updated");
+    } catch (error) { return respondError(res, error); }
+  },
+  async duplicate(req, res) {
+    try {
+      return successResponse(res, await reportTemplateService.duplicate(req.params.id, req.body || {}, isDoubleBody(req)),
+        "Report template duplicated", 201);
+    } catch (error) { return respondError(res, error); }
+  },
+  async remove(req, res) {
+    try {
+      return successResponse(res, await reportTemplateService.deactivate(req.params.id, req.query?.is_double_database !== "false"),
+        "Report template deactivated");
     } catch (error) { return respondError(res, error); }
   },
 };
@@ -236,6 +301,8 @@ module.exports = {
   submitUserInterviewDecision,
   myUserInterviews,
   setOfferingStatus,
+  updateOfferingDocuments,
   interviewSummary,
   reportItems,
+  reportTemplates,
 };

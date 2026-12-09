@@ -83,6 +83,8 @@ const revisionValue = (value) => (value == null || value === "" ? null : String(
  *   fields        columns accepted from the request body
  *   createOnly    fields accepted on create but not on edit
  *   fileableType, fileCategories   file arrays synced from the body
+ *   filesOnSave        false: the files are shown but not taken on create/edit (the
+ *                      service syncs them in its own action, e.g. the offering's answer)
  *   includes()    extra includes for list/detail
  *   prepare(data, existing, t1, userId)    validates and completes data before it is saved
  *   afterSave(doc, input, userId, t1, t2)   side effects after create/edit
@@ -174,6 +176,7 @@ class RecruitmentDocumentService {
   }
 
   async syncAllFiles(id, input, userId, t1, t2) {
+    if (this.config.filesOnSave === false) return;
     for (const category of this.config.fileCategories)
       await syncFiles(this.config.fileableType, id, category, input[category], userId, t1, t2);
   }

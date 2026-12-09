@@ -12,6 +12,9 @@
 //      "Laporan Interview User" are added. recruitment_user_interviews gets
 //      candidate_level, mandarin_required and leadership_required;
 //      recruitment_user_interviewers gets the other parts of the user report.
+//      Since 2026-12-09 (R21) recruitment_hr_interviews gets the same three
+//      columns (filled with the HR report); old HR interviews stay empty.
+//      recruitment_offerings gets id_level (R22); old offerings stay empty.
 //   4. R-D: recruitment_offerings gets offering_status, offering_status_at and
 //      id_user_offering_status; its status gains "issued" (the default). Old
 //      offerings (R17): approve → issued + accepted by candidate; pending → issued
@@ -42,13 +45,13 @@ const USER_INTERVIEWER_COLUMNS = [
 async function migrateSchema(name, db) {
   await db.MeetingRoom.sync({ alter: false });
   await addColumns(name, db, "RecruitmentHrInterview", "recruitment_hr_interviews",
-    ["id_meeting_room", "strengths", "weaknesses"]);
+    ["id_meeting_room", "strengths", "weaknesses", "candidate_level", "mandarin_required", "leadership_required"]);
   await addColumns(name, db, "RecruitmentUserInterviewer", "recruitment_user_interviewers", USER_INTERVIEWER_COLUMNS);
   await addColumns(name, db, "RecruitmentUserInterview", "recruitment_user_interviews",
     ["candidate_level", "mandarin_required", "leadership_required"]);
   await addColumns(name, db, "RecruitmentReportItem", "recruitment_report_items", ["interview_type", "required_when"]);
   await addColumns(name, db, "RecruitmentOffering", "recruitment_offerings",
-    ["offering_status", "offering_status_at", "id_user_offering_status"]);
+    ["offering_status", "offering_status_at", "id_user_offering_status", "id_level"]);
   const queryInterface = db.RecruitmentOffering.sequelize.getQueryInterface();
   const columns = await queryInterface.describeTable("recruitment_offerings");
   if (!columns.status.type.toLowerCase().includes("'issued'")) {

@@ -86,8 +86,19 @@ module.exports = (sequelize) => {
         comment: "Copied from purchase request item",
       },
       // Maintenance & Facility items, copied from the purchase request item.
-      maintenance_item_type: { type: DataTypes.ENUM("item", "non item"), allowNull: true },
-      maintenance_type: { type: DataTypes.ENUM("Routine Maintenance", "Urgent Maintenance"), allowNull: true },
+      // equipment / non equipment since 2026-12-09 (item / non item before).
+      maintenance_item_type: { type: DataTypes.ENUM("equipment", "non equipment"), allowNull: true },
+      maintenance_type: {
+        type: DataTypes.ENUM("Routine Maintenance", "Urgent Maintenance", "Installation Maintenance"),
+        allowNull: true,
+      },
+      id_maintenance_facility_job: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        references: { model: "maintenance_facility_jobs", key: "id" },
+        comment: "Maintenance non equipment / facility: the master job (since 2026-12-09); item_name keeps its name",
+      },
+
       location: { type: DataTypes.STRING(500), allowNull: true },
       id_inventory: {
         type: DataTypes.INTEGER,
@@ -247,6 +258,11 @@ module.exports = (sequelize) => {
     GaPurchaseOrderItem.belongsTo(models.MasterItem, {
       foreignKey: "id_master_item",
       as: "master_item",
+    });
+    GaPurchaseOrderItem.belongsTo(models.MaintenanceFacilityJob, {
+      foreignKey: "id_maintenance_facility_job",
+      as: "maintenance_facility_job",
+      constraints: false,
     });
     GaPurchaseOrderItem.belongsTo(models.Inventory, {
       foreignKey: "id_inventory",
