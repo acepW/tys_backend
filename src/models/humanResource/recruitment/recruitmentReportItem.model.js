@@ -8,6 +8,8 @@ const { DataTypes } = require("sequelize");
 // change when the master does.
 // An item is required unless is_optional; an item with required_when is required
 // only when the user interview requires Mandarin or leadership (R8).
+// Since 2026-12-09 (R23) each item belongs to a template (id_template), which may
+// serve several positions; interview_type follows the template's.
 const REPORT_INTERVIEW_TYPES = ["hr", "user"];
 const REQUIRED_WHEN = ["mandarin", "leadership"];
 const REPORT_SCALE = [
@@ -23,6 +25,12 @@ module.exports = (sequelize) => {
     "RecruitmentReportItem",
     {
       id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+      id_template: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        references: { model: "recruitment_report_templates", key: "id" },
+        comment: "Template of the item (since 2026-12-09); null only before the migration",
+      },
       interview_type: {
         type: DataTypes.ENUM(...REPORT_INTERVIEW_TYPES),
         allowNull: false,
@@ -60,9 +68,12 @@ module.exports = (sequelize) => {
       tableName: "recruitment_report_items",
       timestamps: true,
       underscored: true,
-      indexes: [{ fields: ["interview_type", "is_active", "sort_order"] }],
+      indexes: [{ fields: ["interview_type", "is_active", "sort_order"] }, { fields: ["id_template", "is_active"] }],
     },
   );
+  RecruitmentReportItem.associate = (models) => {
+    RecruitmentReportItem.belongsTo(models.RecruitmentReportTemplate, { foreignKey: "id_template", as: "template" });
+  };
   return RecruitmentReportItem;
 };
 

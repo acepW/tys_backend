@@ -144,7 +144,7 @@ async function findPage(model, options, page, limit) {
 }
 
 function buildItem(source, input, orderId) {
-  // Maintenance (non item) and facility jobs have no quantity: priced as one.
+  // Maintenance (non equipment) and facility jobs have no quantity: priced as one.
   const quantity = source.quantity == null ? 1 : Number(source.quantity);
   const unitPrice = Number(input.estimated_unit_price ?? 0);
   const estimatedTotal = Number(
@@ -200,6 +200,7 @@ function buildItem(source, input, orderId) {
     maintenance_type: source.maintenance_type ?? null,
     location: source.location ?? null,
     id_inventory: source.id_inventory ?? null,
+    id_maintenance_facility_job: source.id_maintenance_facility_job ?? null,
     average_usage: input.average_usage ?? null,
     remarks: input.remarks ?? source.remarks,
     product_link: input.product_link ?? null,
@@ -260,6 +261,12 @@ class GaPurchaseOrderService {
         model: db.Inventory,
         as: "inventory",
         attributes: ["id", "product_code", "item_name", "serial_number", "id_inventory_location", "id_company"],
+      },
+      // Maintenance non equipment / facility: the master job (since 2026-12-09).
+      {
+        model: db.MaintenanceFacilityJob,
+        as: "maintenance_facility_job",
+        attributes: ["id", "job_type", "name", "is_active"],
       },
       ...itemFileCategories.map(activeFiles),
       {

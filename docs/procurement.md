@@ -76,27 +76,34 @@ Kalau `purchase_request_category` = **`Maintenance & Facility`** (tanpa membedak
   "id_company": 1,
   "purchase_request_category": "Maintenance & Facility",
   "items": [
-    { "item_category": "maintenance", "maintenance_item_type": "item", "id_inventory": 15, "brand": "Daikin",
+    { "item_category": "maintenance", "maintenance_item_type": "equipment", "id_inventory": 15, "brand": "Daikin",
       "quantity_unit": "unit", "quantity": 1, "maintenance_type": "Routine Maintenance", "location": "Lantai 2, Ruang Meeting" },
-    { "item_category": "maintenance", "maintenance_item_type": "non item", "item_name": "Perbaikan atap bocor",
+    { "item_category": "maintenance", "maintenance_item_type": "non equipment", "item_name": "Perbaikan atap bocor",
       "maintenance_type": "Urgent Maintenance", "location": "Gudang belakang" },
+    { "item_category": "maintenance", "maintenance_item_type": "non equipment", "id_maintenance_facility_job": 4,
+      "maintenance_type": "Installation Maintenance", "location": "Lantai 1" },
     { "item_category": "facility", "item_name": "Pasang partisi ruang HR", "location": "Lantai 3" }
   ]
 }
 ```
 
-| Isian | Maintenance – Item | Maintenance – Non Item | Facility |
+| Isian | Maintenance – Equipment (~~Item~~) | Maintenance – Non Equipment (~~Non Item~~) | Facility |
 | --- | --- | --- | --- |
 | `item_category` | `maintenance` | `maintenance` | `facility` |
-| `maintenance_item_type` | `item` | `non item` | - |
-| Barang | `id_inventory` wajib: baris inventory dengan qty > 0 (barang yang dimaintenance). `item_name` dan `id_master_item` disalin dari inventory | `item_name` wajib, diketik | `item_name` wajib, diketik |
+| `maintenance_item_type` | `equipment` (~~`item`~~) | `non equipment` (~~`non item`~~) | - |
+| Barang | `id_inventory` wajib: baris inventory dengan qty > 0 (barang yang dimaintenance). `item_name` dan `id_master_item` disalin dari inventory | **Maintenance Job**: pilih dari master (`id_maintenance_facility_job`, `job_type: maintenance`) **atau** ketik `item_name` (masuk master otomatis). ~~`item_name` wajib, diketik~~ | **Facility Job**: sama, master `job_type: facility` |
 | `quantity`, `quantity_unit` | Wajib | Tidak diisi (`null`) | Tidak diisi (`null`) |
 | `brand`, `model_number`, `size`, `material`, `other` | Opsional; default dari inventory | Tidak diisi | Tidak diisi |
-| `maintenance_type` (pengganti `procurement_type`) | Wajib: `Routine Maintenance` / `Urgent Maintenance` | Wajib | Tidak ada |
+| `maintenance_type` (pengganti `procurement_type`) | Wajib: `Routine Maintenance` / `Urgent Maintenance` / `Installation Maintenance` (sejak 2026-12-09) | Wajib, pilihan sama | Tidak ada |
 | `location` | Wajib (teks) | Wajib | Wajib |
 | `remarks`, `files_product` | Opsional | Opsional | Opsional |
 
 - Satu Purchase Request Maintenance & Facility boleh berisi item maintenance dan facility sekaligus.
+- **Equipment / Non Equipment** (sejak 2026-12-09, P11): label baru "Maintenance Equipment" dan "Maintenance Non Equipment". Data lama sudah dimigrasi ke nilai baru. Body dengan nilai lama `item` / `non item` **sementara masih diterima** dan disimpan sebagai nilai baru; segera ganti ke `equipment` / `non equipment`. Response selalu memakai nilai baru.
+- **Master Maintenance & Facility** (sejak 2026-12-09, P13): input Maintenance Job dan Facility Job sebaiknya berupa combobox dari `GET /api/maintenance-facility-jobs?job_type=maintenance|facility&search=`.
+  - Pilih yang ada → kirim `id_maintenance_facility_job` (harus aktif dan `job_type`-nya sesuai jenis item); `item_name` diisi otomatis dari master.
+  - Ketik baru → kirim `item_name` saja. Saat Purchase Request disimpan (create/edit), nama yang belum ada di master (dicocokkan tanpa membedakan huruf besar/kecil dan spasi berlebih, per `job_type`) otomatis **ditambahkan ke master**; yang sudah ada dipakai (yang nonaktif diaktifkan lagi). Item ditautkan ke master tersebut.
+  - Response item membawa `id_maintenance_facility_job` dan `maintenance_facility_job` (`id`, `job_type`, `name`, `is_active`). `item_name` tetap salinan, jadi mengganti nama di master tidak mengubah Purchase Request lama. Item GA PO ikut menyalin `id_maintenance_facility_job`.
 - Item ini tidak punya `id_master_item` dari body dan `procurement_type` selalu `null`. Response item membawa `inventory` (`id`, `product_code`, `item_name`, `serial_number`, `id_inventory_location`, `id_company`) untuk Maintenance – Item.
 - Edit (`PUT`): item dicek terhadap kategori **setelah** edit. Mengganti kategori dari/ke Maintenance & Facility wajib mengirim `items` lagi (400 `items must be sent when the category changes to or from Maintenance & Facility`).
 - GA approve: item Maintenance & Facility **tidak** memakai `asset_category` (tidak masuk inventory); nilai yang dikirim diabaikan dan disimpan `null`. Item lain tetap wajib `asset_category`.
@@ -104,8 +111,31 @@ Kalau `purchase_request_category` = **`Maintenance & Facility`** (tanpa membedak
 | HTTP | Pesan | Kapan |
 | --- | --- | --- |
 | 400 | `items[i].item_category must be maintenance or facility` | Kategori Maintenance & Facility dengan item lain |
-| 400 | `items[i].location is required`, `items[i].maintenance_item_type must be item or non item`, `items[i].maintenance_type must be Routine Maintenance or Urgent Maintenance`, `items[i].id_inventory is required`, `items[i].item_name is required` | Isian Maintenance & Facility |
+| 400 | `items[i].location is required`, `items[i].maintenance_item_type must be equipment or non equipment` (~~`must be item or non item`~~), `items[i].maintenance_type must be Routine Maintenance or Urgent Maintenance or Installation Maintenance`, `items[i].id_inventory is required`, `items[i].item_name or id_maintenance_facility_job is required` (~~`items[i].item_name is required`~~) | Isian Maintenance & Facility |
+| 400 | `items[i]: job <id> is a facility job, not maintenance` (atau sebaliknya), `items[i].id_maintenance_facility_job must be a positive integer` | Pilihan master job tidak sesuai jenis item (sejak 2026-12-09) |
 | 404 | `Inventory <id> not found or out of stock` | `id_inventory` tidak ada atau qty 0 |
+| 404 | `Maintenance & facility job <id> not found or inactive` | `id_maintenance_facility_job` tidak ada atau nonaktif (sejak 2026-12-09) |
+
+### Master Maintenance & Facility (`/api/maintenance-facility-jobs`, sejak 2026-12-09)
+
+Daftar Maintenance Job dan Facility Job. Diisi HR/GA lewat endpoint ini, dan otomatis dari nama yang diketik di Purchase Request.
+
+```json
+POST /api/maintenance-facility-jobs
+{ "job_type": "maintenance", "name": "Perbaikan atap bocor", "description": "Opsional" }
+```
+
+| Aksi | Method & endpoint | Keterangan |
+| --- | --- | --- |
+| List | `GET /api/maintenance-facility-jobs` | Urut nama. Filter: `job_type` (`maintenance` / `facility`), `search` (nama), `include_inactive=true` |
+| Detail | `GET /api/maintenance-facility-jobs/:id` | |
+| Tambah | `POST /api/maintenance-facility-jobs` | `job_type` dan `name` wajib; `description` opsional |
+| Ubah | `PUT /api/maintenance-facility-jobs/:id` | `job_type`, `name`, `description`, `is_active` |
+| Nonaktifkan | `DELETE /api/maintenance-facility-jobs/:id` | Tidak ditawarkan lagi; Purchase Request lama tetap menyimpan namanya. Kalau nama yang sama diketik lagi di Purchase Request, job ini diaktifkan lagi |
+
+- `job_type`: `maintenance` = Maintenance Job (untuk Maintenance Non Equipment), `facility` = Facility Job.
+- Nama unik per `job_type` di antara job aktif, tanpa membedakan huruf besar/kecil dan spasi berlebih (400 `A maintenance job with this name already exists`). Nama yang sama boleh ada di `maintenance` dan `facility`.
+- Response membawa `name_key` (nama huruf kecil untuk pencocokan); tidak perlu ditampilkan.
 
 ## GA Purchase Order
 

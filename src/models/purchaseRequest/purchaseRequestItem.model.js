@@ -75,15 +75,22 @@ module.exports = (sequelize) => {
       },
       // Maintenance & Facility items (docs/procurement-maintenance-facility.md).
       maintenance_item_type: {
-        type: DataTypes.ENUM("item", "non item"),
+        type: DataTypes.ENUM("equipment", "non equipment"),
         allowNull: true,
-        comment: "Maintenance: an item from inventory (item) or a job typed by hand (non item)",
+        comment: "Maintenance: equipment from inventory or a job (non equipment); item / non item before 2026-12-09",
       },
       maintenance_type: {
-        type: DataTypes.ENUM("Routine Maintenance", "Urgent Maintenance"),
+        type: DataTypes.ENUM("Routine Maintenance", "Urgent Maintenance", "Installation Maintenance"),
         allowNull: true,
-        comment: "Maintenance items only, in place of procurement_type",
+        comment: "Maintenance items only, in place of procurement_type; Installation since 2026-12-09",
       },
+      id_maintenance_facility_job: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        references: { model: "maintenance_facility_jobs", key: "id" },
+        comment: "Maintenance non equipment / facility: the master job (since 2026-12-09); item_name keeps its name",
+      },
+
       location: {
         type: DataTypes.STRING(500),
         allowNull: true,
@@ -135,6 +142,11 @@ module.exports = (sequelize) => {
     PurchaseRequestItem.belongsTo(models.GaPurchaseOrder, {
       foreignKey: "id_ga_purchase_order",
       as: "ga_purchase_order",
+    });
+    PurchaseRequestItem.belongsTo(models.MaintenanceFacilityJob, {
+      foreignKey: "id_maintenance_facility_job",
+      as: "maintenance_facility_job",
+      constraints: false,
     });
     PurchaseRequestItem.belongsTo(models.Inventory, {
       foreignKey: "id_inventory",

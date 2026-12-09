@@ -650,18 +650,42 @@ const hrInterview = new RecruitmentDocumentService({
   },
 });
 
+// Position of a candidate: its interviews use the report template of that position (R23).
+async function candidatePosition(idCandidate, t1) {
+  const row = await models.db1.RecruitmentCandidate.findOne({ where: { id: idCandidate }, transaction: t1 });
+  return row?.id_position ?? null;
+}
+
+// Header of the interview reports, filled with the HR report when the candidate
+// attended (R21): Level kandidat (junior / senior, not id_level), Persyaratan
+// Mandarin and Leadership. The user interview starts from it.
+function checkReportHeader(body) {
+  check.oneOf(body, "candidate_level", CANDIDATE_LEVELS);
+  for (const key of ["mandarin_required", "leadership_required"])
+    if (typeof body[key] !== "boolean") fail(`${key} must be true or false`);
+  return {
+    candidate_level: body.candidate_level,
+    mandarin_required: body.mandarin_required,
+    leadership_required: body.leadership_required,
+  };
+}
+
 /**
  * HR fills the result of a scheduled HR interview (bagian 3, POV): the attendance;
- * when the candidate came, the psychotests, the report scores, the description,
- * the strengths and weaknesses (rich text, R4) and the recommendation. No show →
- * candidate "hr interview no show"; recommended → "user interview" (H4); not
- * recommended → "hr interview rejected". Filled once.
- * @param {Object} body - { attendance, psychotests: [{ tool_name, description, files_result }], scores: [{ id_report_item, score }], description, strengths, weaknesses, recommendation }
+ * when the candidate came, the psychotests, the report scores, the header of the
+ * reports (candidate_level, mandarin_required, leadership_required, R21), the
+ * description, the strengths and weaknesses (rich text, R4) and the
+ * recommendation. No show → candidate "hr interview no show"; recommended →
+ * "user interview" (H4); not recommended → "hr interview rejected". Filled once.
+ * @param {Object} body - { attendance, candidate_level, mandarin_required, leadership_required, psychotests: [{ tool_name, description, files_result }], scores: [{ id_report_item, score }], description, strengths, weaknesses, recommendation }
  */
 hrInterview.submitResult = async function submitResult(id, body, userId, isDoubleDatabase = true) {
   check.oneOf(body, "attendance", ATTENDANCES);
   const attended = body.attendance === "attended";
   if (attended) check.oneOf(body, "recommendation", HR_RECOMMENDATIONS);
+  const header = attended
+    ? checkReportHeader(body)
+    : { candidate_level: null, mandarin_required: null, leadership_required: null };
   const strengths = attended ? richText(body, "strengths", { required: true }) : null;
   const weaknesses = attended ? richText(body, "weaknesses", { required: true }) : null;
   const psychotests = attended ? body.psychotests ?? [] : [];
@@ -675,7 +699,13 @@ hrInterview.submitResult = async function submitResult(id, body, userId, isDoubl
     const doc = await this.lock(id, t1);
     if (doc.status !== "scheduled")
       fail(`The result can only be filled once, while the interview is scheduled, not ${doc.status}`, 409);
-    const scores = attended ? await reportItemService.buildScores(body.scores, t1, { interviewType: "hr" }) : [];
+    // The report template of the candidate's position, else the default (R23).
+    const scores = attended
+      ? await reportItemService.buildScores(body.scores, t1, {
+        interviewType: "hr",
+        idPosition: await candidatePosition(doc.id_recruitment_candidate, t1),
+      })
+      : [];
     const description = String(body.description ?? "").trim() || null;
     await mirrorUpdate(
       "RecruitmentHrInterview",
@@ -683,6 +713,7 @@ hrInterview.submitResult = async function submitResult(id, body, userId, isDoubl
       {
         attendance: body.attendance,
         recommendation: attended ? body.recommendation : null,
+        ...header,
         description,
         strengths,
         weaknesses,
@@ -839,11 +870,59 @@ const interviewersInclude = () => {
   };
 };
 
-// Header of the user report (R9): set by HR when scheduling, for every interviewer.
-function checkUserInterviewHeader(data, existing) {
-  if (!existing || data.candidate_level !== undefined) check.oneOf(data, "candidate_level", CANDIDATE_LEVELS);
-  for (const key of ["mandarin_required", "leadership_required"])
-    if ((!existing || data[key] !== undefined) && typeof data[key] !== "boolean") fail(`${key} must be true or false`);
+// Latest HR interview that recommended the candidate (the step before the user
+// interview), locked: the user interview may change its candidate_level (R21).
+async function lockRecommendingHr(idCandidate, t1) {
+  return models.db1.RecruitmentHrInterview.findOne({
+    where: { id_recruitment_candidate: idCandidate, is_active: true, status: "completed", recommendation: "recommended" },
+    order: [["id", "DESC"]],
+    transaction: t1,
+    lock: t1.LOCK.UPDATE,
+  });
+}
+
+// HR interview of a user interview being saved, for afterSave (keyed by transaction).
+const pendingHrInterviews = new WeakMap();
+
+/**
+ * Header of the user report, for every interviewer (since 2026-12-09, R21; before,
+ * R9: HR filled it here when scheduling). Filled with the HR interview report:
+ * - candidate_level: the HR interview's unless sent; may be changed while
+ *   scheduled, and afterSave then changes the HR interview's too. Required when
+ *   the HR interview has none (made before 2026-12-09).
+ * - mandarin_required, leadership_required: copied from the HR interview; sent
+ *   values are ignored. Only when the HR interview has none (made before
+ *   2026-12-09) they are taken from the body as before.
+ */
+function resolveUserInterviewHeader(data, existing, hr) {
+  if (data.candidate_level !== undefined && data.candidate_level !== null)
+    check.oneOf(data, "candidate_level", CANDIDATE_LEVELS);
+  else if (existing) delete data.candidate_level;
+  else if (hr?.candidate_level) data.candidate_level = hr.candidate_level;
+  else fail("candidate_level is required: the HR interview has none");
+  for (const key of ["mandarin_required", "leadership_required"]) {
+    if (typeof hr?.[key] === "boolean") {
+      if (existing) delete data[key];
+      else data[key] = hr[key];
+      continue;
+    }
+    if ((!existing || data[key] !== undefined) && typeof data[key] !== "boolean")
+      fail(`${key} must be true or false: the HR interview has none`);
+  }
+}
+
+// A candidate_level changed from the user interview changes the HR interview's (R21).
+async function syncHrCandidateLevel(hr, doc, userId, t1, t2) {
+  if (!hr || !doc.candidate_level || hr.candidate_level === doc.candidate_level) return;
+  await mirrorUpdate("RecruitmentHrInterview", hr.id, { candidate_level: doc.candidate_level }, t1, t2);
+  await hrInterview.addProgress(
+    hr.id,
+    userId,
+    "candidate level changed",
+    `Level kandidat ${hr.candidate_level ?? "-"} → ${doc.candidate_level} from user interview #${doc.id}`,
+    t1,
+    t2,
+  );
 }
 
 // Latest HR interview that recommended the candidate: Bagian 2 of the user
@@ -875,7 +954,8 @@ const userInterview = new RecruitmentDocumentService({
   label: "User interview",
   // The interviewers come in the body as `interviewers`; the recommended salary,
   // benefit and start date stay optional for the offering defaults (H15). The
-  // header of the user report (level, Mandarin, leadership) since 2026-12-01 (R9).
+  // header of the user report (level, Mandarin, leadership) since 2026-12-01 (R9);
+  // since 2026-12-09 it comes from the HR interview (R21, resolveUserInterviewHeader).
   fields: ["interviewers", "candidate_level", "mandarin_required", "leadership_required",
     "recommended_salary", "recommended_benefit", "active_work_date"],
   createOnly: ["id_recruitment_candidate"],
@@ -891,7 +971,9 @@ const userInterview = new RecruitmentDocumentService({
       const { candidate: row } = await enterStage("user interview", data.id_recruitment_candidate, t1);
       data.candidate_name = row.name;
     }
-    checkUserInterviewHeader(data, existing);
+    const hr = await lockRecommendingHr(existing?.id_recruitment_candidate ?? data.id_recruitment_candidate, t1);
+    resolveUserInterviewHeader(data, existing, hr);
+    if (hr) pendingHrInterviews.set(t1, hr);
     check.amount(data, "recommended_salary");
     check.date(data, "active_work_date");
     // Checked before anything is saved; stored by afterSave once the id is known.
@@ -906,6 +988,11 @@ const userInterview = new RecruitmentDocumentService({
     if (rows) {
       pendingInterviewers.delete(t1);
       await syncInterviewers(doc.id, rows, t1, t2);
+    }
+    const hr = pendingHrInterviews.get(t1);
+    if (hr) {
+      pendingHrInterviews.delete(t1);
+      await syncHrCandidateLevel(hr, doc, userId, t1, t2);
     }
     // A new user interview (also after a no show, H16) puts the candidate at "user interview".
     if (!existing)
@@ -1070,6 +1157,7 @@ userInterview.submitDecision = async function submitDecision(id, idInterviewer, 
       report = buildUserReport(body, doc);
       const scores = await reportItemService.buildScores(body.scores, t1, {
         interviewType: "user",
+        idPosition: await candidatePosition(doc.id_recruitment_candidate, t1),
         mandarin: doc.mandarin_required === true,
         leadership: doc.leadership_required === true,
       });
@@ -1155,12 +1243,85 @@ async function decidedInterviewers(idUserInterview, where = {}) {
   return rows.map((row) => (row.toJSON ? row.toJSON() : row)).sort((a, b) => time(b) - time(a) || b.id - a.id);
 }
 
-// Salary an accepting interviewer recommended (R14), newest first; before
-// 2026-12-01 the user interview's own recommendation.
-async function recommendedSalary(userInterview) {
+// Where the default salary of an offering comes from (R14), and where a salary
+// changed on the offering is written back to (R22): the newest accepting
+// interviewer who recommended one; else (also before 2026-12-01) the user
+// interview's own recommendation.
+async function salarySource(userInterview) {
   const rows = await decidedInterviewers(userInterview.id, { decision: "accepted" });
   const row = rows.find((item) => item.recommended_salary != null);
-  return row?.recommended_salary ?? userInterview.recommended_salary ?? null;
+  if (row) return { modelName: "RecruitmentUserInterviewer", id: row.id, salary: row.recommended_salary };
+  return { modelName: "RecruitmentUserInterview", id: userInterview.id, salary: userInterview.recommended_salary ?? null };
+}
+
+// Latest user interview that accepted the candidate (the step before the offering).
+async function acceptingUserInterview(idCandidate, t1) {
+  return models.db1.RecruitmentUserInterview.findOne({
+    where: { id_recruitment_candidate: idCandidate, is_active: true, status: "completed", result: "accepted" },
+    order: [["id", "DESC"]],
+    transaction: t1,
+  });
+}
+
+// Offering fields that come from the candidate and change it when changed (R22).
+const OFFERING_CANDIDATE_FIELDS = ["job_title", "id_department", "id_level"];
+const sameValue = (a, b) => String(a ?? "") === String(b ?? "");
+
+/**
+ * Data changed on the offering goes back to where it came from (R22): job_title,
+ * id_department and id_level to the candidate (not the recruitment request); the
+ * salary to the recommendation it defaulted to. Only fields sent in the body, and
+ * not when cleared. Each change is noted in the history of the changed document.
+ */
+async function syncOfferingBack(doc, input, userId, t1, t2) {
+  const sent = (key) => input[key] !== undefined && doc[key] !== null && doc[key] !== undefined;
+  const row = await models.db1.RecruitmentCandidate.findOne({
+    where: { id: doc.id_recruitment_candidate, is_active: true },
+    transaction: t1,
+  });
+  if (row) {
+    const changes = Object.fromEntries(
+      OFFERING_CANDIDATE_FIELDS.filter((key) => sent(key) && !sameValue(row[key], doc[key])).map((key) => [key, doc[key]]),
+    );
+    if (Object.keys(changes).length) {
+      await mirrorUpdate("RecruitmentCandidate", row.id, changes, t1, t2);
+      const note = Object.keys(changes).map((key) => `${key}: ${row[key] ?? "-"} → ${changes[key]}`).join(", ");
+      await candidate.addProgress(row.id, userId, "updated from offering", `Offering letter #${doc.id}: ${note}`, t1, t2);
+    }
+  }
+  if (!sent("salary")) return;
+  const userDoc = await acceptingUserInterview(doc.id_recruitment_candidate, t1);
+  if (!userDoc) return;
+  const source = await salarySource(userDoc);
+  if (source.salary !== null && Number(source.salary) === Number(doc.salary)) return;
+  // Both the interviewer row and the user interview keep it in recommended_salary.
+  await mirrorUpdate(source.modelName, source.id, { recommended_salary: Number(doc.salary) }, t1, t2);
+  const who = source.modelName === "RecruitmentUserInterviewer" ? ` (interviewer #${source.id})` : "";
+  await userInterview.addProgress(
+    userDoc.id,
+    userId,
+    "salary changed",
+    `Rekomendasi gaji${who} ${source.salary ?? "-"} → ${Number(doc.salary)} from offering letter #${doc.id}`,
+    t1,
+    t2,
+  );
+}
+
+// Documents of an accepted offering (R22): the signed offering letter, KTP, NPWP.
+const OFFERING_DOCUMENTS = ["files_offering_letter", "files_ktp", "files_npwp"];
+
+// Checks the document arrays; all: each is required (at least one file).
+function checkOfferingDocuments(documents, { all }) {
+  for (const key of OFFERING_DOCUMENTS) {
+    const files = documents?.[key];
+    if (files === undefined && !all) continue;
+    if (!Array.isArray(files) || !files.length) fail(`${key} is required: upload at least one file`);
+  }
+}
+
+async function syncOfferingDocuments(id, documents, userId, t1, t2) {
+  for (const key of OFFERING_DOCUMENTS)
+    if (documents[key] !== undefined) await syncFiles("recruitment_offerings", id, key, documents[key], userId, t1, t2);
 }
 
 // PIC HR and PIC User of an offering (R13): the interviewer of the latest HR
@@ -1193,16 +1354,20 @@ const offering = new RecruitmentDocumentService({
   modelName: "RecruitmentOffering",
   label: "Offering letter",
   fields: [
-    "offering_date", "birth_place", "birth_date", "address", "job_title", "id_department",
+    "offering_date", "birth_place", "birth_date", "address", "job_title", "id_department", "id_level",
     "effective_date", "salary", "benefit",
   ],
   createOnly: ["id_recruitment_candidate"],
   fileableType: "recruitment_offerings",
-  fileCategories: ["files_offering_letter", "files_ktp", "files_npwp"],
+  // Shown in the detail; uploaded with the "accepted by candidate" answer
+  // (setStatus) or updateDocuments since 2026-12-09 (R22), not on create/edit.
+  fileCategories: OFFERING_DOCUMENTS,
+  filesOnSave: false,
   // Bagian 1 (company, department, division, level, position) comes with the candidate.
   includes: () => [
     candidateDetail(),
     department(),
+    level(),
     { model: models.db1.User, as: "user_offering_status", attributes: ["id", "name"] },
   ],
   // No approval since 2026-12-01 (R15): issued, then the candidate's answer.
@@ -1219,17 +1384,23 @@ const offering = new RecruitmentDocumentService({
       data.candidate_name = row.name;
       data.job_title ??= row.job_title;
       data.id_department ??= row.id_department;
+      data.id_level ??= row.id_level;
       for (const key of ["birth_place", "birth_date", "address"]) data[key] ??= row[key] ?? null;
       data.offering_date ??= today();
       data.effective_date ??= previous.active_work_date;
-      data.salary ??= await recommendedSalary(previous);
+      data.salary ??= (await salarySource(previous)).salary;
       data.benefit ??= previous.recommended_benefit;
     }
     if (!existing || data.effective_date !== undefined) check.required(data, "effective_date");
     for (const key of ["offering_date", "birth_date", "effective_date"]) check.date(data, key);
     check.id(data, "id_department");
+    check.id(data, "id_level");
     check.amount(data, "salary");
     return data;
+  },
+  // Jabatan, Departemen, Level and Gaji changed here change where they came from (R22).
+  async afterSave(doc, input, userId, t1, t2) {
+    await syncOfferingBack(doc, input, userId, t1, t2);
   },
   async decorate(row, isDetail) {
     if (!isDetail) return row;
@@ -1241,10 +1412,13 @@ const offering = new RecruitmentDocumentService({
  * HR records the candidate's answer to an issued offering letter (R15):
  * rejected by candidate / negotiation / accepted by candidate, with an optional
  * note. From no answer or negotiation it may go to any; rejected and accepted are
- * final. Sets the candidate's hiring status (R16).
+ * final. Sets the candidate's hiring status (R16). Accepted needs the documents
+ * (R22): the signed offering letter, KTP and NPWP, at least one file each.
+ * @param {Object} documents - { files_offering_letter, files_ktp, files_npwp }, for accepted only
  */
-offering.setStatus = async function setStatus(id, offeringStatus, userId, note, isDoubleDatabase = true) {
+offering.setStatus = async function setStatus(id, offeringStatus, userId, note, isDoubleDatabase = true, documents = {}) {
   check.oneOf({ offering_status: offeringStatus }, "offering_status", OFFERING_STATUSES);
+  const accepted = offeringStatus === "accepted by candidate";
   await withTransactions(isDoubleDatabase, async (t1, t2) => {
     const doc = await this.lock(id, t1);
     if (doc.status !== "issued")
@@ -1252,6 +1426,7 @@ offering.setStatus = async function setStatus(id, offeringStatus, userId, note, 
     if (FINAL_OFFERING_STATUSES.includes(doc.offering_status))
       fail(`The offering letter is already ${doc.offering_status}`, 409);
     if (doc.offering_status === offeringStatus) fail(`The offering letter is already ${offeringStatus}`, 409);
+    if (accepted) checkOfferingDocuments(documents, { all: true });
     await mirrorUpdate(
       "RecruitmentOffering",
       doc.id,
@@ -1259,6 +1434,7 @@ offering.setStatus = async function setStatus(id, offeringStatus, userId, note, 
       t1,
       t2,
     );
+    if (accepted) await syncOfferingDocuments(doc.id, documents, userId, t1, t2);
     const text = note?.toString().trim() || null;
     await this.addProgress(doc.id, userId, `offering ${offeringStatus}`, text, t1, t2);
     await setCandidateHiringStatus(
@@ -1269,6 +1445,33 @@ offering.setStatus = async function setStatus(id, offeringStatus, userId, note, 
       t1,
       t2,
     );
+  });
+  return this.getById(id);
+};
+
+/**
+ * HR replaces the documents of an accepted offering (R22), e.g. a wrong file,
+ * until the candidate has an employment contract. Only the categories sent change;
+ * each one sent keeps at least one file.
+ * @param {Object} documents - { files_offering_letter, files_ktp, files_npwp }
+ */
+offering.updateDocuments = async function updateDocuments(id, documents, userId, isDoubleDatabase = true) {
+  const body = documents || {};
+  if (!OFFERING_DOCUMENTS.some((key) => body[key] !== undefined))
+    fail(`Send at least one of: ${OFFERING_DOCUMENTS.join(", ")}`);
+  checkOfferingDocuments(body, { all: false });
+  await withTransactions(isDoubleDatabase, async (t1, t2) => {
+    const doc = await this.lock(id, t1);
+    if (doc.offering_status !== "accepted by candidate")
+      fail("The documents can only be changed once the candidate accepted the offering letter", 409);
+    const contractRow = await models.db1.RecruitmentContract.findOne({
+      where: { id_recruitment_candidate: doc.id_recruitment_candidate, is_active: true, status: activeOf(STAGES.contract) },
+      transaction: t1,
+    });
+    if (contractRow) fail("The documents cannot be changed once the candidate has an employment contract", 409);
+    await syncOfferingDocuments(doc.id, body, userId, t1, t2);
+    const changed = OFFERING_DOCUMENTS.filter((key) => body[key] !== undefined).join(", ");
+    await this.addProgress(doc.id, userId, "documents updated", changed, t1, t2);
   });
   return this.getById(id);
 };

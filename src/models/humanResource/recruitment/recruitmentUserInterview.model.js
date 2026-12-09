@@ -13,6 +13,7 @@ const { approvalColumns, candidateColumns, associate, tableOptions } = require("
 const USER_INTERVIEW_STATUSES = ["scheduled", "no show", "completed", "pending", "approve", "reject"];
 const USER_DECISIONS = ["accepted", "considered", "not accepted"];
 // Header of the "Laporan Interview User" (since 2026-12-01, R9): Level Junior / Senior.
+// Since 2026-12-09 (R21) it is filled with the HR interview report; not id_level.
 const CANDIDATE_LEVELS = ["junior", "senior"];
 
 module.exports = (sequelize) => {
@@ -21,8 +22,16 @@ module.exports = (sequelize) => {
     {
       id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
       ...candidateColumns(),
-      // Set by HR when scheduling (R9), for every interviewer; null before 2026-12-01.
-      candidate_level: { type: DataTypes.ENUM(...CANDIDATE_LEVELS), allowNull: true, comment: "Level: Junior / Senior" },
+      // For every interviewer; null before 2026-12-01. Since 2026-12-09 (R21) copied
+      // from the HR interview that recommended the candidate: candidate_level may be
+      // changed while scheduled (and changes the HR interview's too); Mandarin and
+      // leadership come from the HR interview only (set here only when an HR
+      // interview made before 2026-12-09 has none).
+      candidate_level: {
+        type: DataTypes.ENUM(...CANDIDATE_LEVELS),
+        allowNull: true,
+        comment: "Level kandidat: Junior / Senior (not id_level)",
+      },
       mandarin_required: {
         type: DataTypes.BOOLEAN,
         allowNull: true,

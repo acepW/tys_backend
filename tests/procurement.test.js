@@ -9,7 +9,8 @@ const { Op } = require("sequelize");
 test("procurement tables sync in foreign-key dependency order", async (t) => {
   // Inventories come before the purchase request and GA PO items since 2026-12-01:
   // a maintenance item refers to an inventory row.
-  const order = ["MasterItem", "InventoryLocation", "Inventory", "PurchaseRequest", "GaPurchaseOrder", "PurchaseRequestItem",
+  // The maintenance & facility job master too since 2026-12-09.
+  const order = ["MasterItem", "InventoryLocation", "Inventory", "MaintenanceFacilityJob", "PurchaseRequest", "GaPurchaseOrder", "PurchaseRequestItem",
     "PurchaseRequestVerificationProgress", "GaPurchaseOrderItem",
     "GaPurchaseOrderVerificationProgress", "GaPurchaseOrderItemReceipt", "GaPurchaseOrderItemRealization",
     "GaPurchaseOrderItemReceiptUnit", "InventoryRequest", "InventoryRequestUnit",

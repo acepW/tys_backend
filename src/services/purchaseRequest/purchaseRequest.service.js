@@ -15,7 +15,9 @@ const {
   MAINTENANCE_TYPES,
   ORDER_TYPES,
   isMaintenanceFacility,
+  maintenanceItemTypeOf,
 } = require("../procurement/maintenanceFacility");
+const maintenanceFacilityJobService = require("../procurement/maintenanceFacilityJob.service");
 
 const procurementTypes = ["Pengadaan Rutin", "Pembaruan Stok", "Pengadaan Baru"];
 const itemCategories = ["item", "services"];
@@ -24,9 +26,12 @@ const specFields = ["brand", "model_number", "size", "material", "other"];
 // Checks the items of a purchase request against its header category; returns
 // the first problem or null. Other categories keep the rules they always had.
 // Maintenance & Facility (docs/procurement-maintenance-facility.md): maintenance
-// items are an inventory item (id_inventory, quantity, unit, specification) or a
-// job typed by hand (item_name only), both with a maintenance_type; facility items
-// are typed by hand; every one needs a location.
+// items are equipment from inventory (id_inventory, quantity, unit,
+// specification) or a job (non equipment), both with a maintenance_type; facility
+// items are jobs too; every one needs a location. A job is picked from the master
+// (id_maintenance_facility_job) or typed (item_name, added to the master, P13).
+// The old maintenance_item_type names item / non item are changed to equipment /
+// non equipment in place (P11).
 function validateItems(items, category) {
   if (!Array.isArray(items) || !items.length)
     return "items must be a non-empty array";
@@ -57,10 +62,12 @@ function validateItems(items, category) {
       return `items[${i}].item_category must be maintenance or facility`;
     if (typeof item.location !== "string" || !item.location.trim())
       return `items[${i}].location is required`;
-    const isItem = item.item_category === "maintenance" && item.maintenance_item_type === "item";
+    if (item.maintenance_item_type !== undefined)
+      item.maintenance_item_type = maintenanceItemTypeOf(item.maintenance_item_type);
+    const isItem = item.item_category === "maintenance" && item.maintenance_item_type === "equipment";
     if (item.item_category === "maintenance") {
       if (!MAINTENANCE_ITEM_TYPES.includes(item.maintenance_item_type))
-        return `items[${i}].maintenance_item_type must be item or non item`;
+        return `items[${i}].maintenance_item_type must be ${MAINTENANCE_ITEM_TYPES.join(" or ")}`;
       if (!MAINTENANCE_TYPES.includes(item.maintenance_type))
         return `items[${i}].maintenance_type must be ${MAINTENANCE_TYPES.join(" or ")}`;
     }
@@ -74,8 +81,11 @@ function validateItems(items, category) {
         return `items[${i}].quantity_unit is required`;
       if (!Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0)
         return `items[${i}].quantity must be positive`;
-    } else if (typeof item.item_name !== "string" || !item.item_name.trim()) {
-      return `items[${i}].item_name is required`;
+    } else {
+      const picked = item.id_maintenance_facility_job;
+      const hasJob = picked !== undefined && picked !== null && picked !== "";
+      if (!hasJob && (typeof item.item_name !== "string" || !item.item_name.trim()))
+        return `items[${i}].item_name or id_maintenance_facility_job is required`;
     }
   }
   return null;
@@ -103,6 +113,13 @@ const masterItemInclude = () => ({
   attributes: ["id", "item_code", "item_name"],
 });
 
+// Master job of a maintenance non equipment / facility item (P13).
+const maintenanceFacilityJobInclude = () => ({
+  model: models.db1.MaintenanceFacilityJob,
+  as: "maintenance_facility_job",
+  attributes: ["id", "job_type", "name", "is_active"],
+});
+
 // Inventory row a maintenance item maintains.
 const inventoryInclude = () => ({
   model: models.db1.Inventory,
@@ -126,11 +143,12 @@ function itemPayload(item, parent, master, userId) {
 // A Maintenance & Facility item. Every column is set, so an item switched from
 // one kind to another keeps nothing of the old one. A maintenance item copies its
 // name and master item from the inventory row; the specification defaults to the
-// row's and may be changed (P4). Typed items have no master, quantity or
-// specification.
+// row's and may be changed (P4). Jobs (non equipment, facility) have no master
+// item, quantity or specification; they point at the master job (P13), already
+// resolved by maintenanceFacilityJobService.resolveItems.
 function maintenanceFacilityPayload(item, parent, inventory, userId) {
   const isMaintenance = item.item_category === "maintenance";
-  const isItem = isMaintenance && item.maintenance_item_type === "item";
+  const isItem = isMaintenance && item.maintenance_item_type === "equipment";
   const data = {
     id_purchase_request: parent.id,
     purchase_request_category: parent.purchase_request_category,
@@ -139,6 +157,7 @@ function maintenanceFacilityPayload(item, parent, inventory, userId) {
     maintenance_type: isMaintenance ? item.maintenance_type : null,
     location: item.location.trim(),
     id_inventory: isItem ? inventory.id : null,
+    id_maintenance_facility_job: isItem ? null : item.id_maintenance_facility_job ?? null,
     id_master_item: isItem ? inventory.id_master_item ?? null : null,
     item_name: isItem ? inventory.item_name : item.item_name.trim(),
     quantity_unit: isItem ? item.quantity_unit : null,
@@ -210,6 +229,7 @@ class PurchaseRequestService {
           },
           masterItemInclude(),
           inventoryInclude(),
+          maintenanceFacilityJobInclude(),
           {
             model: db.File,
             as: "files_product",
@@ -295,11 +315,13 @@ class PurchaseRequestService {
     const inventories = maintenanceFacility
       ? await this.stockedInventories(
           items
-            .filter((item) => item.item_category === "maintenance" && item.maintenance_item_type === "item")
+            .filter((item) => item.item_category === "maintenance" && item.maintenance_item_type === "equipment")
             .map((item) => item.id_inventory),
           t1,
         )
       : new Map();
+    // Typed jobs go to the master; picked ones take its name (P13).
+    if (maintenanceFacility) await maintenanceFacilityJobService.resolveItems(items, t1, t2);
     for (const item of items) {
       const data = maintenanceFacility
         ? maintenanceFacilityPayload(item, parent, inventories.get(Number(item.id_inventory)), userId)
@@ -544,6 +566,7 @@ class PurchaseRequestService {
           },
           masterItemInclude(),
           inventoryInclude(),
+          maintenanceFacilityJobInclude(),
           {
             model: db.File,
             as: "files_product",

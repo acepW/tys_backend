@@ -10,6 +10,7 @@ const modelNames = [
   "RecruitmentRequest", "RecruitmentRequestRevision", "RecruitmentCandidate", "RecruitmentHrInterview",
   "RecruitmentUserInterview", "RecruitmentOffering", "RecruitmentContract", "RecruitmentPsychotest",
   "RecruitmentInterviewScore", "RecruitmentReportItem", "RecruitmentUserInterviewer", "MeetingRoom",
+  "RecruitmentReportTemplate", "RecruitmentReportTemplatePosition",
 ];
 
 // Users by id; 5 and 8 are outside HR, 7 and 9 are in the HR division.
@@ -41,6 +42,8 @@ function mockStore(t) {
   const tables = Object.fromEntries(modelNames.map((name) => [name, []]));
   const progress = [];
   const authorizations = [];
+  // File syncs: [fileable_type, fileable_id, category, files].
+  const fileSyncs = [];
   const matches = (row, where = {}) => Object.entries(where).every(([key, value]) => {
     if (Array.isArray(value)) return value.includes(row[key]);
     if (value && typeof value === "object" && value[Op.like] !== undefined)
@@ -82,8 +85,13 @@ function mockStore(t) {
   replaced.push([models.db1.User, "findOne", async ({ where }) => users[where.id] ?? null]);
   // Report master: the HR form has one required and one optional (*) item; the
   // user form (2026-12-01) a core item, a Mandarin item and a leadership item.
+  // Since 2026-12-09 every item belongs to a template; these are the defaults (R23).
+  tables.RecruitmentReportTemplate.push(
+    { id: 1, name: "Umum – HR", interview_type: "hr", is_default: true, is_active: true },
+    { id: 2, name: "Umum – User", interview_type: "user", is_default: true, is_active: true },
+  );
   const reportItem = (id, interviewType, section, name, data = {}) => ({
-    id, interview_type: interviewType, section, group_name: null, item_name: name, is_optional: false,
+    id, id_template: interviewType === "hr" ? 1 : 2, interview_type: interviewType, section, group_name: null, item_name: name, is_optional: false,
     required_when: null, sort_order: id * 10, is_active: true, ...data,
   });
   tables.RecruitmentReportItem.push(
@@ -104,13 +112,13 @@ function mockStore(t) {
   for (const [name, rows] of Object.entries(orgMasters))
     replaced.push([models.db1[name], "findByPk", async (id) => rows[id] ?? null]);
   replaced.push([approvalAccess, "authorize", async (...args) => { authorizations.push(args); }]);
-  replaced.push([fileService, "syncFiles", async () => {}]);
+  replaced.push([fileService, "syncFiles", async (type, id, files, opts) => { fileSyncs.push([type, id, opts.category, files]); }]);
   for (const service of Object.values(recruitment.services))
     replaced.push([service, "getById", async (id) => tables[service.config.modelName].find((row) => row.id === Number(id))]);
   const originals = replaced.map(([target, key]) => [target, key, target[key]]);
   t.after(() => { for (const [target, key, value] of originals) target[key] = value; });
   for (const [target, key, value] of replaced) target[key] = value;
-  return { tables, progress, authorizations };
+  return { tables, progress, authorizations, fileSyncs };
 }
 
 const requestBody = {
@@ -398,16 +406,14 @@ const schedule = (data = {}) => ({
   id_recruitment_candidate: 1, interview_date: "2026-11-25", interview_time: "09:00", method: "offline",
   id_meeting_room: 1, ...data,
 });
-// User interview (2026-11-24): one or more interviewers, each with a schedule; the
-// header of the user report (level, Mandarin, leadership) since 2026-12-01.
+// User interview (2026-11-24): one or more interviewers, each with a schedule. The
+// header of the user report (level, Mandarin, leadership) since 2026-12-01 comes
+// from the HR interview report since 2026-12-09 (R21).
 const interviewerRow = (idUser, data = {}) => ({
   id_user: idUser, interview_date: "2026-11-28", interview_time: "10:00", method: "online",
   meeting_link: "https://meet.google.com/xyz", ...data,
 });
-const userSchedule = (data = {}) => ({
-  id_recruitment_candidate: 1, candidate_level: "junior", mandarin_required: false, leadership_required: false,
-  interviewers: [interviewerRow(7)], ...data,
-});
+const userSchedule = (data = {}) => ({ id_recruitment_candidate: 1, interviewers: [interviewerRow(7)], ...data });
 // Laporan Interview User: scores on the user items and the other parts (2026-12-01).
 const decision = (value, data = {}) => ({
   decision: value, scores: [{ id_report_item: 3, score: "B" }], description: "Cocok",
@@ -416,6 +422,7 @@ const decision = (value, data = {}) => ({
 });
 const recommended = (data = {}) => ({
   attendance: "attended", recommendation: "recommended", description: "Komunikatif",
+  candidate_level: "junior", mandarin_required: false, leadership_required: false,
   strengths: "<p><b>Komunikatif</b></p>", weaknesses: "<p>Kurang pengalaman</p>",
   scores: [{ id_report_item: 1, score: "B" }, { id_report_item: 2, score: null }],
   psychotests: [{ tool_name: "DISC", description: "Dominan", files_result: [] }], ...data,
@@ -463,12 +470,18 @@ test("HR schedules an HR interview, then fills its result, which moves the hirin
     [{ strengths: undefined }, /strengths is required/],
     [{ weaknesses: "<p> &nbsp;</p>" }, /weaknesses is required/],
     [{ strengths: 5 }, /strengths must be a string/],
+    // Header of the reports (2026-12-09, R21): filled with the HR report.
+    [{ candidate_level: undefined }, /candidate_level must be one of: junior, senior/],
+    [{ candidate_level: 3 }, /candidate_level must be one of: junior, senior/],
+    [{ mandarin_required: "ya" }, /mandarin_required must be true or false/],
+    [{ leadership_required: undefined }, /leadership_required must be true or false/],
   ])
     await assert.rejects(recruitment.hrInterview.submitResult(1, recommended(data), 7, false), message);
 
-  await recruitment.hrInterview.submitResult(1, recommended(), 7, false);
+  await recruitment.hrInterview.submitResult(1, recommended({ candidate_level: "senior", mandarin_required: true }), 7, false);
   assert.deepEqual([interview.status, interview.attendance, interview.recommendation, interview.description, interview.id_user_result],
     ["completed", "attended", "recommended", "Komunikatif", 7]);
+  assert.deepEqual([interview.candidate_level, interview.mandarin_required, interview.leadership_required], ["senior", true, false]);
   // Stored as sent: the frontend sanitizes the HTML when it shows it (R6).
   assert.deepEqual([interview.strengths, interview.weaknesses], ["<p><b>Komunikatif</b></p>", "<p>Kurang pengalaman</p>"]);
   assert.deepEqual(tables.RecruitmentInterviewScore.map((row) => [row.interview_type, row.id_interview, row.item_name, row.score]),
@@ -481,15 +494,34 @@ test("HR schedules an HR interview, then fills its result, which moves the hirin
   await assert.rejects(recruitment.hrInterview.decide(1, "approve", 7, null, false), /HR interview is already completed/);
 });
 
+test("The HR report uses the template of the candidate's position (R23)", async (t) => {
+  const { tables } = mockStore(t);
+  addOpenRequest(tables);
+  // Position 2 (the candidate's, from the request) has its own HR template.
+  tables.RecruitmentReportTemplate.push({ id: 3, name: "Staff – HR", interview_type: "hr", is_default: false, is_active: true });
+  tables.RecruitmentReportTemplatePosition.push({ id: 1, id_template: 3, id_position: 2, is_active: true });
+  tables.RecruitmentReportItem.push({ id: 6, id_template: 3, interview_type: "hr", section: "Teknis", group_name: null,
+    item_name: "Ketelitian", is_optional: false, required_when: null, sort_order: 10, is_active: true });
+  await recruitment.candidate.create(candidateBody(), 5, false);
+  await recruitment.hrInterview.create(schedule(), 5, false);
+  await assert.rejects(recruitment.hrInterview.submitResult(1, recommended(), 5, false),
+    /not an active report item of the template "Staff – HR"/);
+  await recruitment.hrInterview.submitResult(1, recommended({ scores: [{ id_report_item: 6, score: "BS" }] }), 5, false);
+  assert.deepEqual(tables.RecruitmentInterviewScore.map((row) => [row.item_name, row.score]), [["Ketelitian", "BS"]]);
+});
+
 test("A no show can be scheduled again; not recommended rejects the candidate", async (t) => {
   const { tables } = mockStore(t);
   addOpenRequest(tables);
   const candidate = await recruitment.candidate.create(candidateBody({ name: "Sari" }), 5, false);
   await recruitment.hrInterview.create(schedule(), 5, false);
   await recruitment.hrInterview.submitResult(1, { attendance: "no show", scores: [{ id_report_item: 1, score: "B" }],
-    strengths: "<p>ignored</p>" }, 5, false);
+    strengths: "<p>ignored</p>", candidate_level: "senior", mandarin_required: true }, 5, false);
   assert.deepEqual([tables.RecruitmentHrInterview[0].status, tables.RecruitmentHrInterview[0].recommendation,
     tables.RecruitmentHrInterview[0].strengths], ["no show", null, null]);
+  // No report, so no header either (R21).
+  assert.deepEqual([tables.RecruitmentHrInterview[0].candidate_level, tables.RecruitmentHrInterview[0].mandarin_required],
+    [null, null]);
   assert.equal(tables.RecruitmentInterviewScore.length, 0);
   assert.equal(candidate.hiring_status, "hr interview no show");
   await assert.rejects(recruitment.userInterview.create(userSchedule(), 5, false),
@@ -504,18 +536,19 @@ test("A no show can be scheduled again; not recommended rejects the candidate", 
   await assert.rejects(recruitment.hrInterview.create(schedule(), 5, false), /already has a completed hr interview/);
 });
 
-// A candidate recommended at the HR interview, ready for the user interview.
-async function recommendedCandidate(t, data = {}) {
+// A candidate recommended at the HR interview, ready for the user interview;
+// hrResult changes the HR report (e.g. its header, R21).
+async function recommendedCandidate(t, data = {}, hrResult = {}) {
   const store = mockStore(t);
   addOpenRequest(store.tables);
   const candidate = await recruitment.candidate.create(candidateBody({ job_title: "Staff", source: "JobStreet", ...data }), 5, false);
   await recruitment.hrInterview.create(schedule(), 5, false);
-  await recruitment.hrInterview.submitResult(1, recommended(), 5, false);
+  await recruitment.hrInterview.submitResult(1, recommended(hrResult), 5, false);
   return { ...store, candidate };
 }
 
 test("HR schedules a user interview with several interviewers, each with a schedule", async (t) => {
-  const { tables, candidate } = await recommendedCandidate(t);
+  const { tables, progress, candidate } = await recommendedCandidate(t);
   for (const [data, message] of [
     [{ interviewers: [] }, /interviewers must be a non-empty array/],
     [{ interviewers: [interviewerRow(7, { meeting_link: "" })] }, /interviewers\[0\]: meeting_link is required for an online interview/],
@@ -525,19 +558,26 @@ test("HR schedules a user interview with several interviewers, each with a sched
       /interviewers\[0\]: id_meeting_room is required for an offline interview/],
     [{ interviewers: [interviewerRow(9, { method: "offline", id_meeting_room: 3 })] },
       /interviewers\[0\]: Meeting room not found or inactive/],
-    // Header of the user report (2026-12-01), set by HR when scheduling.
-    [{ candidate_level: undefined }, /candidate_level must be one of: junior, senior/],
-    [{ mandarin_required: "ya" }, /mandarin_required must be true or false/],
-    [{ leadership_required: undefined }, /leadership_required must be true or false/],
+    // Header of the user report: the level may be changed from the HR report's (R21).
+    [{ candidate_level: "expert" }, /candidate_level must be one of: junior, senior/],
   ])
     await assert.rejects(recruitment.userInterview.create(userSchedule(data), 5, false), message);
 
+  // Without a level the HR report's is used; Mandarin and leadership always come from it.
+  const hr = tables.RecruitmentHrInterview[0];
   const doc = await recruitment.userInterview.create(userSchedule({
-    candidate_level: "senior", mandarin_required: true,
+    mandarin_required: true, leadership_required: "ignored",
     interviewers: [interviewerRow(7), interviewerRow(9, { interview_date: "2026-11-29", method: "offline", id_meeting_room: 2 })],
   }), 5, false);
   assert.deepEqual([doc.status, doc.candidate_level, doc.mandarin_required, doc.leadership_required],
-    ["scheduled", "senior", true, false]);
+    ["scheduled", "junior", false, false]);
+  // Changing the level changes the HR report's too; id_level (master level) is not touched.
+  await recruitment.userInterview.update(1, { candidate_level: "senior", mandarin_required: true }, 5, false);
+  assert.deepEqual([doc.candidate_level, doc.mandarin_required, hr.candidate_level, hr.mandarin_required],
+    ["senior", false, "senior", false]);
+  assert.equal(candidate.id_level, 1);
+  assert.ok(progress.some(([module, id, status, note]) => module === "hr interview" && id === 1
+    && status === "candidate level changed" && /junior → senior from user interview #1/.test(note)));
   assert.deepEqual(tables.RecruitmentUserInterviewer.map((row) => [row.id_user, row.interview_date, row.method,
     row.id_meeting_room, row.meeting_room, row.meeting_link]),
   [[7, "2026-11-28", "online", null, null, "https://meet.google.com/xyz"], [9, "2026-11-29", "offline", 2, "Ruang Direksi", null]]);
@@ -631,16 +671,36 @@ test("Every interviewer decides; any considered keeps the candidate 14 days, the
   await assert.rejects(recruitment.offering.decide(1, "approve", 7, null, false), /Offering letter is already issued/);
   await assert.rejects(recruitment.contract.create({ id_recruitment_candidate: 1 }, 5, false),
     /needs an offering letter accepted by the candidate/);
-  await recruitment.offering.setStatus(1, "accepted by candidate", 5, "Tanda tangan besok", false);
+  await recruitment.offering.setStatus(1, "accepted by candidate", 5, "Tanda tangan besok", false, offeringDocuments());
   assert.equal(candidate.hiring_status, "work contract");
   const contract = await recruitment.contract.create({ id_recruitment_candidate: 1, nik: "3201", gender: "Male",
     contract_type: "PKWT", end_date: "2027-11-01" }, 5, false);
   assert.deepEqual([contract.candidate_name, contract.birth_place], ["Budi", "Bandung"]);
 });
 
-test("Mandarin and leadership parts of the user report are required only when the interview requires them", async (t) => {
+test("An HR interview made before 2026-12-09 has no header: HR fills it when scheduling the user interview", async (t) => {
   const { tables } = await recommendedCandidate(t);
-  await recruitment.userInterview.create(userSchedule({ mandarin_required: true, leadership_required: true }), 5, false);
+  const hr = tables.RecruitmentHrInterview[0];
+  Object.assign(hr, { candidate_level: null, mandarin_required: null, leadership_required: null });
+  for (const [data, message] of [
+    [{}, /candidate_level is required: the HR interview has none/],
+    [{ candidate_level: "junior", mandarin_required: "ya" }, /mandarin_required must be true or false: the HR interview has none/],
+    [{ candidate_level: "junior", mandarin_required: true }, /leadership_required must be true or false: the HR interview has none/],
+  ])
+    await assert.rejects(recruitment.userInterview.create(userSchedule(data), 5, false), message);
+  const doc = await recruitment.userInterview.create(userSchedule({
+    candidate_level: "senior", mandarin_required: true, leadership_required: false,
+  }), 5, false);
+  assert.deepEqual([doc.candidate_level, doc.mandarin_required, doc.leadership_required], ["senior", true, false]);
+  // The level goes back to the HR interview; Mandarin and leadership stay on the user interview.
+  assert.deepEqual([hr.candidate_level, hr.mandarin_required], ["senior", null]);
+  await recruitment.userInterview.update(1, { leadership_required: true }, 5, false);
+  assert.equal(doc.leadership_required, true);
+});
+
+test("Mandarin and leadership parts of the user report are required only when the interview requires them", async (t) => {
+  const { tables } = await recommendedCandidate(t, {}, { mandarin_required: true, leadership_required: true });
+  await recruitment.userInterview.create(userSchedule(), 5, false);
   await recruitment.userInterview.setAttendance(1, 1, "attended", 5, false);
   const full = {
     scores: [{ id_report_item: 3, score: "B" }, { id_report_item: 4, score: "C" }, { id_report_item: 5, score: "BS" }],
@@ -661,6 +721,12 @@ test("Mandarin and leadership parts of the user report are required only when th
     ["passed", "does not meet", "meets"]);
   assert.deepEqual(tables.RecruitmentInterviewScore.filter((item) => item.interview_type === "user").map((item) => item.is_optional),
     [false, false, false]);
+});
+
+// Documents of an accepted offering letter (2026-12-09, R22).
+const offeringDocuments = (data = {}) => ({
+  files_offering_letter: [{ file_name: "offering-signed.pdf" }], files_ktp: [{ file_name: "ktp.jpg" }],
+  files_npwp: [{ file_name: "npwp.jpg" }], ...data,
 });
 
 // A candidate whose user interview accepted them, ready for the offering letter.
@@ -715,6 +781,69 @@ test("HR records the candidate's answer to the offering letter, which moves the 
   ]);
 });
 
+test("Jabatan, Departemen, Level and Gaji changed on the offering change where they came from", async (t) => {
+  const { tables, progress, candidate } = await acceptedCandidate(t);
+  const offering = tables.RecruitmentOffering[0];
+  const interviewer = tables.RecruitmentUserInterviewer[1];
+  // Level (id_level, 2026-12-09) defaults to the candidate's, like Jabatan and Departemen.
+  assert.deepEqual([offering.job_title, offering.id_department, offering.id_level, offering.salary], ["Staff", 3, 1, 5500000]);
+  await assert.rejects(recruitment.offering.update(1, { id_level: "x" }, 5, false), /id_level/);
+
+  await recruitment.offering.update(1, { job_title: "Senior Staff", id_department: 4, id_level: 2, salary: 6000000 }, 5, false);
+  assert.deepEqual([candidate.job_title, candidate.id_department, candidate.id_level], ["Senior Staff", 4, 2]);
+  // The salary goes back to the recommendation it came from: the newest accepting interviewer's.
+  assert.deepEqual([interviewer.recommended_salary, tables.RecruitmentUserInterviewer[0].recommended_salary], [6000000, null]);
+  // The recruitment request is not touched.
+  assert.deepEqual([tables.RecruitmentRequest[0].id_department, tables.RecruitmentRequest[0].id_level], [3, 1]);
+  assert.ok(progress.some(([module, id, status, note]) => module === "candidate" && id === 1 && status === "updated from offering"
+    && note === "Offering letter #1: job_title: Staff → Senior Staff, id_department: 3 → 4, id_level: 1 → 2"));
+  assert.ok(progress.some(([module, id, status, note]) => module === "user interview" && id === 1 && status === "salary changed"
+    && note === "Rekomendasi gaji (interviewer #2) 5500000 → 6000000 from offering letter #1"));
+
+  // Unchanged values change nothing; fields not sent are not written back.
+  const before = progress.length;
+  candidate.job_title = "Staff Ahli";
+  await recruitment.offering.update(1, { id_level: 2, salary: 6000000, benefit: "BPJS" }, 5, false);
+  assert.equal(candidate.job_title, "Staff Ahli");
+  assert.equal(progress.filter(([module]) => module !== "offering").length, progress.slice(0, before).filter(([module]) => module !== "offering").length);
+});
+
+test("The offering documents are uploaded with the candidate's acceptance, not on create or edit", async (t) => {
+  const { tables, progress, fileSyncs: allSyncs } = await acceptedCandidate(t);
+  const offering = tables.RecruitmentOffering[0];
+  const fileSyncs = { get list() { return allSyncs.filter(([type]) => type === "recruitment_offerings"); } };
+  await recruitment.offering.update(1, { salary: 5500000, files_ktp: [{ file_name: "ktp.jpg" }] }, 5, false);
+  assert.deepEqual(fileSyncs.list, []);
+  await assert.rejects(recruitment.offering.updateDocuments(1, offeringDocuments(), 5, false),
+    (error) => error.statusCode === 409 && /once the candidate accepted/.test(error.message));
+
+  for (const [data, message] of [
+    [{ files_offering_letter: undefined }, /files_offering_letter is required: upload at least one file/],
+    [{ files_ktp: [] }, /files_ktp is required/],
+    [{ files_npwp: "npwp.jpg" }, /files_npwp is required/],
+  ])
+    await assert.rejects(recruitment.offering.setStatus(1, "accepted by candidate", 5, null, false, offeringDocuments(data)), message);
+  // Negotiation and rejection need no documents.
+  await recruitment.offering.setStatus(1, "negotiation", 5, null, false);
+  assert.deepEqual(fileSyncs.list, []);
+  await recruitment.offering.setStatus(1, "accepted by candidate", 5, null, false, offeringDocuments());
+  assert.equal(offering.offering_status, "accepted by candidate");
+  assert.deepEqual(fileSyncs.list.map(([type, id, category]) => [type, id, category]), [
+    ["recruitment_offerings", 1, "files_offering_letter"], ["recruitment_offerings", 1, "files_ktp"], ["recruitment_offerings", 1, "files_npwp"],
+  ]);
+
+  // A wrong file may be replaced until the contract exists; only the categories sent change.
+  await assert.rejects(recruitment.offering.updateDocuments(1, {}, 5, false), /Send at least one of/);
+  await assert.rejects(recruitment.offering.updateDocuments(1, { files_ktp: [] }, 5, false), /files_ktp is required/);
+  await recruitment.offering.updateDocuments(1, { files_ktp: [{ id: 2 }, { file_name: "ktp-2.jpg" }] }, 5, false);
+  assert.deepEqual(fileSyncs.list.at(-1), ["recruitment_offerings", 1, "files_ktp", [{ id: 2 }, { file_name: "ktp-2.jpg" }]]);
+  assert.ok(progress.some(([module, , status, note]) => module === "offering" && status === "documents updated" && note === "files_ktp"));
+  await recruitment.contract.create({ id_recruitment_candidate: 1, nik: "3201", gender: "Male",
+    contract_type: "PKWT", end_date: "2027-11-01" }, 5, false);
+  await assert.rejects(recruitment.offering.updateDocuments(1, { files_ktp: [{ id: 2 }] }, 5, false),
+    (error) => error.statusCode === 409 && /once the candidate has an employment contract/.test(error.message));
+});
+
 test("The offering letter shows PIC HR and the users who interviewed the candidate", async (t) => {
   await acceptedCandidate(t);
   // The in-memory store does not join, so the users are found without names.
@@ -742,7 +871,7 @@ test("Interview Summary: one row per candidate with an HR interview, up to the o
     [[7, "accepted", "<p>Teliti</p>"], [9, "accepted", "<p>Teliti</p>"]]);
   assert.equal((await recruitment.interviewSummary()).length, 1);
 
-  await recruitment.offering.setStatus(1, "accepted by candidate", 5, null, false);
+  await recruitment.offering.setStatus(1, "accepted by candidate", 5, null, false, offeringDocuments());
   assert.equal((await recruitment.interviewSummary({ offering_status: "accepted by candidate" }))[0].offering_status,
     "accepted by candidate");
   assert.deepEqual(await recruitment.interviewSummary({ offering_status: "negotiation" }), []);

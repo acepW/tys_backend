@@ -1,6 +1,6 @@
 # Purchase Request & GA PO: Maintenance & Facility, dan Kode Produk 3 Digit (permintaan 2026-12-01)
 
-Analisis permintaan 2026-12-01 terhadap sistem, beserta rancangan, tahapan, dan pertanyaan. **Status: rancangan disetujui 2026-12-01 (semua default). Fase M-A s.d. M-D selesai di kode (2026-12-01); migrasi database belum dijalankan.** Alur Purchase Request dan GA PO yang sekarang tidak berubah; ini hanya tambahan. Panduan yang berlaku sekarang: [procurement.md](procurement.md), [ga-purchase-order-status.md](ga-purchase-order-status.md), [master-item-unit-code.md](master-item-unit-code.md).
+Analisis permintaan 2026-12-01 terhadap sistem, beserta rancangan, tahapan, dan pertanyaan. **Status: rancangan disetujui 2026-12-01 (semua default). Fase M-A s.d. M-D selesai di kode (2026-12-01); migrasi database belum dijalankan. Perubahan 2026-12-09 (P11–P13, fase M-E): Equipment / Non Equipment, Installation Maintenance, dan master Maintenance & Facility, selesai di kode.** Alur Purchase Request dan GA PO yang sekarang tidak berubah; ini hanya tambahan. Panduan yang berlaku sekarang: [procurement.md](procurement.md), [ga-purchase-order-status.md](ga-purchase-order-status.md), [master-item-unit-code.md](master-item-unit-code.md).
 
 ## 1. Kode produk inventory 3 digit
 
@@ -57,6 +57,7 @@ Alur GA PO Maintenance & Facility (usulan):
 | M-B | Purchase Request: kolom baru, `item_category` maintenance/facility, validasi per jenis, GA approve tanpa `asset_category` untuk item ini | Selesai di kode (2026-12-01) |
 | M-C | GA PO: `order_type`, larangan campur, status `request realization`, selesai dari realization, aksi receiving ditolak, filter list | Selesai di kode (2026-12-01) |
 | M-D | Migrasi database, test, dan dokumen frontend | Selesai (2026-12-01): [procurement.md](procurement.md), [ga-purchase-order-status.md](ga-purchase-order-status.md), [master-item-unit-code.md](master-item-unit-code.md); test `tests/procurementMaintenance.test.js` |
+| M-E | (2026-12-09, P11–P13) Item / Non Item → Equipment / Non Equipment (dengan alias sementara); `Installation Maintenance`; master `maintenance_facility_jobs` + endpoint, job diketik di Purchase Request masuk master, item PR dan GA PO menyimpan `id_maintenance_facility_job`; migrasi + backfill | Selesai di kode (2026-12-09); migrasi belum dijalankan |
 
 ## Pertanyaan
 
@@ -74,6 +75,9 @@ Default dipakai kalau tidak dijawab lain.
 | P8 | Status GA PO setelah kasir approve | Status baru `request realization`; `finished` otomatis setelah setiap item punya minimal satu purchase realization. Realization tetap bisa ditambah setelah `finished`, seperti sekarang |
 | P9 | `receiving_status` item GA PO Maintenance & Facility | Tidak dipakai (tetap `pending`); penanda selesai item = sudah punya realization (`has_realization` di response) |
 | P10 | Filter list | `GET /purchase-requests/to-process-ga-order` dan `GET /ga-purchase-orders` mendapat filter `order_type` (`general` / `maintenance & facility`), supaya frontend memisahkan keduanya |
+| P11 | (2026-12-09) Maintenance Item / Non Item diganti nama Equipment / Non Equipment: nilai sistem atau label saja? | **Dijawab 2026-12-09 (default):** nilai sistem diganti `equipment` / `non equipment` di item PR dan item GA PO, data lama dimigrasi. Body dengan `item` / `non item` sementara diterima dan disimpan sebagai nilai baru |
+| P12 | (2026-12-09) Type Maintenance ditambah Installation Maintenance: berlaku untuk mana? | **Dijawab 2026-12-09 (default):** `Installation Maintenance` untuk Maintenance Equipment dan Non Equipment |
+| P13 | (2026-12-09) Maintenance Job (Non Equipment) dan Facility Job disimpan ke master Maintenance & Facility? | **Dijawab 2026-12-09 (semua default):** satu master `maintenance_facility_jobs` dengan `job_type` `maintenance` / `facility`, dikelola semua user login. Item memilih `id_maintenance_facility_job` atau mengetik `item_name`; nama baru masuk master saat Purchase Request disimpan (create/edit). Pencocokan tanpa beda huruf besar/kecil dan spasi; job nonaktif yang cocok diaktifkan lagi. `item_name` tetap salinan. Migrasi mengisi master dari nama job PR lama dan menautkan item PR serta item GA PO-nya |
 
 ## Implementasi fase M-A s.d. M-D
 
@@ -106,3 +110,17 @@ Dikerjakan 2026-12-01. Test: `tests/procurementMaintenance.test.js` (baru), `tes
    - `order_type` (GA PO lama: `general`) dan status `request realization`;
    - kode produk 4 digit ke atas dipendekkan di `inventories` dan `inventory_opname_items` (P1);
    - melaporkan Purchase Request yang sudah berkategori "Maintenance & Facility" (yang `pending` harus mengikuti isian baru saat diedit).
+2. (2026-12-09) `npm run db:sync-procurement-maintenance-jobs` (DB1 dan DB2, aman dijalankan ulang), setelah langkah 1, **wajib sebelum kode fase M-E jalan**:
+   - tabel `maintenance_facility_jobs`;
+   - `maintenance_item_type` `item`/`non item` → `equipment`/`non equipment` dan `maintenance_type` + `Installation Maintenance` di item PR dan item GA PO;
+   - kolom `id_maintenance_facility_job`, lalu master diisi dari nama job item PR lama dan item PR + GA PO ditautkan.
+
+## Implementasi fase M-E (2026-12-09, P11–P13)
+
+- `maintenanceFacility.js`: `MAINTENANCE_ITEM_TYPES` = `equipment` / `non equipment`, alias `item` / `non item` (`maintenanceItemTypeOf`); `MAINTENANCE_TYPES` + `Installation Maintenance`; `JOB_TYPES`, `jobTypeOf`.
+- `purchase_request_items` dan `ga_purchase_order_items`: ENUM `maintenance_item_type` dan `maintenance_type` baru, kolom `id_maintenance_facility_job` (relasi `maintenance_facility_job`).
+- Model `MaintenanceFacilityJob` (`maintenance_facility_jobs`: `job_type`, `name`, `name_key`, `description`, `is_active`), service `src/services/procurement/maintenanceFacilityJob.service.js`, endpoint `/api/maintenance-facility-jobs`.
+- Purchase Request: `validateItems` mengganti alias di tempat dan menerima `id_maintenance_facility_job` sebagai pengganti `item_name`; `syncItems` memanggil `resolveItems` (pilih master atau tambah/aktifkan job dari nama yang diketik) sebelum menyimpan. GA PO menyalin `id_maintenance_facility_job`.
+- Migrasi: `scripts/sync-procurement-maintenance-jobs.js` (`npm run db:sync-procurement-maintenance-jobs`), setelah `db:sync-procurement-maintenance`: tabel master, ENUM baru (data `item`/`non item` dipindah), kolom job, backfill master dari item PR lama dan tautkan item PR + GA PO.
+- `syncProcurementModels`: `MaintenanceFacilityJob` disinkron sebelum Purchase Request / GA PO (FK dari item).
+- Test: `tests/procurementMaintenance.test.js` (validasi + alias, Installation, resolve job, master CRUD, salinan ke GA PO), `tests/procurement.test.js` (urutan sync).

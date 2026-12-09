@@ -51,6 +51,9 @@ const RecruitmentOfferingModel = require("./humanResource/recruitment/recruitmen
 const RecruitmentContractModel = require("./humanResource/recruitment/recruitmentContract.model");
 const RecruitmentVerificationProgressModel = require("./humanResource/recruitment/recruitmentVerificationProgress.model");
 const RecruitmentReportItemModel = require("./humanResource/recruitment/recruitmentReportItem.model");
+const MaintenanceFacilityJobModel = require("./purchaseRequest/maintenanceFacilityJob.model");
+const RecruitmentReportTemplateModel = require("./humanResource/recruitment/recruitmentReportTemplate.model");
+const RecruitmentReportTemplatePositionModel = require("./humanResource/recruitment/recruitmentReportTemplatePosition.model");
 const RecruitmentPsychotestModel = require("./humanResource/recruitment/recruitmentPsychotest.model");
 const RecruitmentInterviewScoreModel = require("./humanResource/recruitment/recruitmentInterviewScore.model");
 const RecruitmentUserInterviewerModel = require("./humanResource/recruitment/recruitmentUserInterviewer.model");
@@ -241,6 +244,8 @@ const initializeModels = (sequelize) => {
     RecruitmentContract: RecruitmentContractModel(sequelize),
     RecruitmentVerificationProgress: RecruitmentVerificationProgressModel(sequelize),
     RecruitmentReportItem: RecruitmentReportItemModel(sequelize),
+    RecruitmentReportTemplate: RecruitmentReportTemplateModel(sequelize),
+    RecruitmentReportTemplatePosition: RecruitmentReportTemplatePositionModel(sequelize),
     RecruitmentPsychotest: RecruitmentPsychotestModel(sequelize),
     RecruitmentInterviewScore: RecruitmentInterviewScoreModel(sequelize),
     RecruitmentUserInterviewer: RecruitmentUserInterviewerModel(sequelize),
@@ -332,6 +337,7 @@ const initializeModels = (sequelize) => {
     Inventory: InventoryModel(sequelize),
     InventoryLocation: InventoryLocationModel(sequelize),
     MasterItem: MasterItemModel(sequelize),
+    MaintenanceFacilityJob: MaintenanceFacilityJobModel(sequelize),
     InventoryMovement: InventoryMovementModel(sequelize),
     InventoryMovementVerificationProgress: InventoryMovementVerificationProgressModel(sequelize),
     InventoryHistory: InventoryHistoryModel(sequelize),
@@ -457,6 +463,8 @@ const syncProcurementModels = async () => {
     // companies and locations.
     "InventoryLocation",
     "Inventory",
+    // Before the items too: their id_maintenance_facility_job refers to it (2026-12-09).
+    "MaintenanceFacilityJob",
     "PurchaseRequest",
     "GaPurchaseOrder",
     "PurchaseRequestItem",
